@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.dualboost.downloader.data.CellularNetworkConfig
 import com.dualboost.downloader.data.CellularNetworkMode
-import okhttp3.CertificatePinner
 import okhttp3.ConnectionSpec
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -321,22 +320,14 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
     override val isCellularKeepAliveActive: StateFlow<Boolean> = _isCellularKeepAliveActive.asStateFlow()
     @Volatile private var activeCellularCallback: ConnectivityManager.NetworkCallback? = null
 
-    // SEC-AUDIT H-2: Cloudflare Edge CA pins (*.workers.dev) for Cloud Slicer endpoint
-    // Primary: Cloudflare Inc ECC CA-3
-    // Backup: DigiCert Global Root G2
-    private val cloudflareSlicerPinner = CertificatePinner.Builder()
-        .add(
-            "*.workers.dev",
-            "sha256/Wf0HMiAPHknqFVnwDMLZPGbJ2EFhBj1eQyi7gMS/Vxo=",
-            "sha256/jQJTbIh0grw0/1TkHSumWb+Fs0Ggogr621gT3PvPKG0="
-        )
-        .build()
+    private val networkLock = Any()
+    private val cellularKeepAliveRefCount = java.util.concurrent.atomic.AtomicInteger(0)
 
-    // SEC-AUDIT M-5: Enforce TLS 1.2+ with modern cipher suites (blocks deprecated TLS 1.0/1.1)
-    // CLEARTEXT included for localhost/loopback testing; manifest usesCleartextTraffic=false blocks real cleartext
+    // Rely on Android system CA store + TLS 1.2+ MODERN_TLS (Cloudflare rotates Universal SSL across GTS/LE/DigiCert,
+    // and single-label *.workers.dev pinning does not match <service>.<account>.workers.dev).
+    // CLEARTEXT included for localhost/loopback testing; manifest usesCleartextTraffic=false blocks real cleartext.
     @Volatile private var baseOkHttpClient = OkHttpClient.Builder()
         .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.CLEARTEXT))
-        .certificatePinner(cloudflareSlicerPinner)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
@@ -351,36 +342,34 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
     fun getTimeoutConfig(): com.dualboost.downloader.data.TimeoutConfig = currentTimeoutConfig
 
     override fun applyTimeoutConfig(config: com.dualboost.downloader.data.TimeoutConfig) {
-        currentTimeoutConfig = config
-        baseOkHttpClient = baseOkHttpClient.newBuilder()
-            .connectTimeout(config.effectiveConnectTimeoutSeconds.toLong(), TimeUnit.SECONDS)
-            .readTimeout(config.effectiveReadTimeoutSeconds.toLong(), TimeUnit.SECONDS)
-            .build()
-
-        wifiNetwork?.let { net ->
-            wifiClient = baseOkHttpClient.newBuilder()
-                .socketFactory(net.socketFactory)
-                .dns(object : Dns {
-                    override fun lookup(hostname: String): List<java.net.InetAddress> {
-                        return net.getAllByName(hostname).toList()
-                    }
-                })
+        synchronized(networkLock) {
+            currentTimeoutConfig = config
+            baseOkHttpClient = baseOkHttpClient.newBuilder()
+                .connectTimeout(config.effectiveConnectTimeoutSeconds.toLong(), TimeUnit.SECONDS)
+                .readTimeout(config.effectiveReadTimeoutSeconds.toLong(), TimeUnit.SECONDS)
                 .build()
-        } ?: run {
-            wifiClient = baseOkHttpClient
-        }
 
-        cellularNetwork?.let { net ->
-            cellularClient = baseOkHttpClient.newBuilder()
-                .socketFactory(net.socketFactory)
-                .dns(object : Dns {
-                    override fun lookup(hostname: String): List<java.net.InetAddress> {
-                        return net.getAllByName(hostname).toList()
-                    }
-                })
-                .build()
-        } ?: run {
-            cellularClient = baseOkHttpClient
+            wifiClient = wifiNetwork?.let { net ->
+                baseOkHttpClient.newBuilder()
+                    .socketFactory(net.socketFactory)
+                    .dns(object : Dns {
+                        override fun lookup(hostname: String): List<java.net.InetAddress> {
+                            return net.getAllByName(hostname).toList()
+                        }
+                    })
+                    .build()
+            } ?: baseOkHttpClient
+
+            cellularClient = cellularNetwork?.let { net ->
+                baseOkHttpClient.newBuilder()
+                    .socketFactory(net.socketFactory)
+                    .dns(object : Dns {
+                        override fun lookup(hostname: String): List<java.net.InetAddress> {
+                            return net.getAllByName(hostname).toList()
+                        }
+                    })
+                    .build()
+            } ?: baseOkHttpClient
         }
     }
 
@@ -400,32 +389,43 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
     private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             Log.d(TAG, "Wi-Fi network available: $network")
-            wifiNetwork = network
-            // SEC-AUDIT-01: Cryptographically bind both TCP sockets and DNS resolution to Wi-Fi interface
-            wifiClient = baseOkHttpClient.newBuilder()
-                .socketFactory(network.socketFactory)
-                .dns(object : Dns {
-                    override fun lookup(hostname: String): List<java.net.InetAddress> {
-                        return network.getAllByName(hostname).toList()
-                    }
-                })
-                .build()
-            _isWifiAvailable.value = true
+            synchronized(networkLock) {
+                wifiNetwork = network
+                // SEC-AUDIT-01: Cryptographically bind both TCP sockets and DNS resolution to Wi-Fi interface
+                wifiClient = baseOkHttpClient.newBuilder()
+                    .socketFactory(network.socketFactory)
+                    .dns(object : Dns {
+                        override fun lookup(hostname: String): List<java.net.InetAddress> {
+                            return network.getAllByName(hostname).toList()
+                        }
+                    })
+                    .build()
+                _isWifiAvailable.value = true
+            }
             reevaluateTopology()
             connectivityManager?.getNetworkCapabilities(network)?.let { updateWifiSignal(it) }
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             super.onCapabilitiesChanged(network, networkCapabilities)
+            if (network != wifiNetwork) return
             updateWifiSignal(networkCapabilities)
         }
 
         override fun onLost(network: Network) {
             Log.d(TAG, "Wi-Fi network lost: $network")
-            if (wifiNetwork == network) {
-                wifiNetwork = null
-                wifiClient = baseOkHttpClient
-                _isWifiAvailable.value = false
+            val matched = synchronized(networkLock) {
+                if (wifiNetwork == network) {
+                    // Mark unavailable BEFORE resetting client so getWifiClient() never leaks unbound baseOkHttpClient
+                    _isWifiAvailable.value = false
+                    wifiNetwork = null
+                    wifiClient = baseOkHttpClient
+                    true
+                } else {
+                    false
+                }
+            }
+            if (matched) {
                 _wifiSignalLevel.value = 0
                 _wifiDetails.value = WifiDetails.DISCONNECTED
                 reevaluateTopology()
@@ -436,33 +436,43 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
     private val cellularCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             Log.d(TAG, "Cellular (5G/LTE) network available: $network")
-            cellularNetwork = network
-            // SEC-AUDIT-01: Cryptographically bind both TCP sockets and DNS resolution to Cellular interface
-            cellularClient = baseOkHttpClient.newBuilder()
-                .socketFactory(network.socketFactory)
-                .dns(object : Dns {
-                    override fun lookup(hostname: String): List<java.net.InetAddress> {
-                        return network.getAllByName(hostname).toList()
-                    }
-                })
-                .build()
-            _isCellularAvailable.value = true
-            _isModemStandbyDetected.value = false
+            synchronized(networkLock) {
+                cellularNetwork = network
+                // SEC-AUDIT-01: Cryptographically bind both TCP sockets and DNS resolution to Cellular interface
+                cellularClient = baseOkHttpClient.newBuilder()
+                    .socketFactory(network.socketFactory)
+                    .dns(object : Dns {
+                        override fun lookup(hostname: String): List<java.net.InetAddress> {
+                            return network.getAllByName(hostname).toList()
+                        }
+                    })
+                    .build()
+                _isCellularAvailable.value = true
+                _isModemStandbyDetected.value = false
+            }
             reevaluateTopology()
             connectivityManager?.getNetworkCapabilities(network)?.let { updateCellularDetails(it) }
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             super.onCapabilitiesChanged(network, networkCapabilities)
+            if (network != cellularNetwork) return
             updateCellularDetails(networkCapabilities)
         }
 
         override fun onLost(network: Network) {
             Log.d(TAG, "Cellular (5G/LTE) network lost: $network")
-            if (cellularNetwork == network) {
-                cellularNetwork = null
-                cellularClient = baseOkHttpClient
-                _isCellularAvailable.value = false
+            val matched = synchronized(networkLock) {
+                if (cellularNetwork == network) {
+                    _isCellularAvailable.value = false
+                    cellularNetwork = null
+                    cellularClient = baseOkHttpClient
+                    true
+                } else {
+                    false
+                }
+            }
+            if (matched) {
                 _cellularSignalLevel.value = 0
                 _isRoamingActive.value = false
                 hasReceivedDisplayInfo = false
@@ -682,10 +692,13 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
 
     @Synchronized
     override fun acquireCellularKeepAlive() {
-        if (_cellularKeepAliveState.value.isActiveOrPending || _isCellularKeepAliveActive.value) return
+        val count = cellularKeepAliveRefCount.incrementAndGet()
+        if (count > 1 && (_cellularKeepAliveState.value.isActiveOrPending || _isCellularKeepAliveActive.value)) {
+            return
+        }
         _cellularKeepAliveState.value = CellularKeepAliveState.REQUESTING
         _isCellularKeepAliveActive.value = true
-        Log.d(TAG, "Acquiring on-demand cellular keep-alive request for active transfer")
+        Log.d(TAG, "Acquiring on-demand cellular keep-alive request (refs=$count)")
         try {
             val cellularRequest = NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
@@ -693,18 +706,28 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
                 .build()
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    _cellularKeepAliveState.value = CellularKeepAliveState.ACTIVE
+                    synchronized(this@DualNetworkManager) {
+                        if (activeCellularCallback !== this) return
+                        _cellularKeepAliveState.value = CellularKeepAliveState.ACTIVE
+                    }
                     cellularCallback.onAvailable(network)
                 }
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    if (activeCellularCallback !== this) return
                     cellularCallback.onCapabilitiesChanged(network, networkCapabilities)
                 }
                 override fun onLost(network: Network) {
+                    if (activeCellularCallback !== this) return
                     cellularCallback.onLost(network)
                 }
                 override fun onUnavailable() {
-                    _cellularKeepAliveState.value = CellularKeepAliveState.FAILED
-                    _isCellularKeepAliveActive.value = false
+                    synchronized(this@DualNetworkManager) {
+                        if (activeCellularCallback !== this) return
+                        activeCellularCallback = null
+                        cellularKeepAliveRefCount.set(0)
+                        _cellularKeepAliveState.value = CellularKeepAliveState.FAILED
+                        _isCellularKeepAliveActive.value = false
+                    }
                 }
             }
             activeCellularCallback = cb
@@ -712,6 +735,7 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
         } catch (e: Exception) {
             Log.w(TAG, "Could not acquire on-demand cellular request", e)
             activeCellularCallback = null
+            cellularKeepAliveRefCount.set(0)
             _cellularKeepAliveState.value = CellularKeepAliveState.FAILED
             _isCellularKeepAliveActive.value = false
         }
@@ -719,7 +743,12 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
 
     @Synchronized
     override fun releaseCellularKeepAlive() {
-        if (_cellularKeepAliveState.value == CellularKeepAliveState.IDLE && !_isCellularKeepAliveActive.value) return
+        val remaining = cellularKeepAliveRefCount.decrementAndGet()
+        if (remaining > 0) {
+            return
+        }
+        cellularKeepAliveRefCount.set(0)
+        if (_cellularKeepAliveState.value == CellularKeepAliveState.IDLE && !_isCellularKeepAliveActive.value && activeCellularCallback == null) return
         _cellularKeepAliveState.value = CellularKeepAliveState.IDLE
         _isCellularKeepAliveActive.value = false
         Log.d(TAG, "Releasing on-demand cellular keep-alive request (allowing modem sleep)")
@@ -733,11 +762,15 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
         }
     }
 
+    @Synchronized
     fun stopListening() {
         if (!_listenerState.value.canTransitionTo(NetworkListenerState.STOPPED)) return
         _listenerState.value = NetworkListenerState.STOPPED
+        cellularKeepAliveRefCount.set(1)
         releaseCellularKeepAlive()
         hasReceivedDisplayInfo = false
+        latestOverrideNetworkType = TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE
+        lastDetectedGeneration = CellularGeneration.UNKNOWN
         try {
             connectivityManager?.unregisterNetworkCallback(wifiCallback)
         } catch (_: Exception) {}
@@ -756,26 +789,34 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
             telephonyCallback = null
         }
 
-        wifiNetwork = null
-        cellularNetwork = null
-        _isWifiAvailable.value = false
-        _isCellularAvailable.value = false
+        synchronized(networkLock) {
+            wifiNetwork = null
+            cellularNetwork = null
+            wifiClient = baseOkHttpClient
+            cellularClient = baseOkHttpClient
+            _isWifiAvailable.value = false
+            _isCellularAvailable.value = false
+        }
         _isVpnActive.value = false
         _isRoamingActive.value = false
         _isModemStandbyDetected.value = false
+        _wifiSignalLevel.value = 0
+        _cellularSignalLevel.value = 0
+        _cellularCarrierName.value = null
         _wifiDetails.value = WifiDetails.DISCONNECTED
         reevaluateTopology()
     }
 
-    override fun getWifiClient(): OkHttpClient? {
+    override fun getWifiClient(): OkHttpClient? = synchronized(networkLock) {
+        if (!_isWifiAvailable.value) return null
         if (_isVpnActive.value) return baseOkHttpClient
-        return if (_isWifiAvailable.value) wifiClient else null
+        return wifiClient
     }
 
-    override fun getCellularClient(): OkHttpClient? {
-        if (_isRoamingActive.value) return null
+    override fun getCellularClient(): OkHttpClient? = synchronized(networkLock) {
+        if (_isRoamingActive.value || !_isCellularAvailable.value) return null
         if (_isVpnActive.value) return baseOkHttpClient
-        return if (_isCellularAvailable.value) cellularClient else null
+        return cellularClient
     }
 
     override fun getDefaultClient(): OkHttpClient {

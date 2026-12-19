@@ -64,8 +64,9 @@ class UserAgentConfig(
             UserAgentPreset.GALAXY_S24 -> GALAXY_S24_UA
             UserAgentPreset.DESKTOP_CHROME -> DESKTOP_UA
             UserAgentPreset.CUSTOM -> {
-                if (customUserAgentString.isNotBlank()) {
-                    customUserAgentString.trim()
+                val sanitized = sanitizeHeaderValue(customUserAgentString)
+                if (sanitized.isNotBlank()) {
+                    sanitized
                 } else {
                     buildNativeUserAgent(deviceModel, androidVersion)
                 }
@@ -78,7 +79,11 @@ class UserAgentConfig(
      */
     fun isDesktopFastTrack(): Boolean {
         return preset == UserAgentPreset.DESKTOP_CHROME ||
-                (preset == UserAgentPreset.CUSTOM && customUserAgentString.contains("Windows NT", ignoreCase = true))
+            (preset == UserAgentPreset.CUSTOM && (
+                customUserAgentString.contains("Windows NT", ignoreCase = true) ||
+                    customUserAgentString.contains("Macintosh", ignoreCase = true) ||
+                    customUserAgentString.contains("X11; Linux", ignoreCase = true)
+                ))
     }
 
     /**
@@ -147,6 +152,10 @@ class UserAgentConfig(
 
         const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+        fun sanitizeHeaderValue(raw: String): String {
+            return raw.filter { it.code in 0x20..0x7E }.trim()
+        }
 
         fun buildNativeUserAgent(deviceModel: String, androidVersion: String): String {
             val cleanModel = deviceModel.ifBlank { "Android" }

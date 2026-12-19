@@ -43,12 +43,16 @@ sealed class ServiceCommand {
     data class StartOrResume(
         val url: String?,
         val forceSequential: Boolean?,
-        val allowDangerousBypass: Boolean
+        val allowDangerousBypass: Boolean,
+        val targetDirPath: String? = null
     ) : ServiceCommand()
 
     object Pause : ServiceCommand()
     object Cancel : ServiceCommand()
-    object Discard : ServiceCommand()
+    data class Discard(
+        val fileName: String? = null,
+        val targetDirPath: String? = null
+    ) : ServiceCommand()
     object SystemTimeout : ServiceCommand()
     data class Unknown(val action: String?) : ServiceCommand()
 
@@ -63,11 +67,20 @@ sealed class ServiceCommand {
                         intent.getBooleanExtra(DownloadForegroundService.EXTRA_FORCE_SEQUENTIAL, false)
                     } else null
                     val allowBypass = intent.getBooleanExtra(DownloadForegroundService.EXTRA_ALLOW_BYPASS, false)
-                    StartOrResume(url = url, forceSequential = forceSeq, allowDangerousBypass = allowBypass)
+                    val targetDirPath = intent.getStringExtra(DownloadForegroundService.EXTRA_TARGET_DIR)
+                    StartOrResume(
+                        url = url,
+                        forceSequential = forceSeq,
+                        allowDangerousBypass = allowBypass,
+                        targetDirPath = targetDirPath
+                    )
                 }
                 DownloadForegroundService.ACTION_PAUSE_DOWNLOAD -> Pause
                 DownloadForegroundService.ACTION_CANCEL_DOWNLOAD -> Cancel
-                DownloadForegroundService.ACTION_DISCARD_DOWNLOAD -> Discard
+                DownloadForegroundService.ACTION_DISCARD_DOWNLOAD -> Discard(
+                    fileName = intent.getStringExtra(DownloadForegroundService.EXTRA_FILE_NAME),
+                    targetDirPath = intent.getStringExtra(DownloadForegroundService.EXTRA_TARGET_DIR)
+                )
                 else -> Unknown(action)
             }
         }

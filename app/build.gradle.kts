@@ -81,7 +81,10 @@ android {
                 "-validity", "10000",
                 "-dname", "CN=DualBoost Release, OU=Release, O=DualBoost, L=Android, S=Release, C=US"
             )
-            ProcessBuilder(*keytoolCmd).redirectErrorStream(true).start().waitFor()
+            val exitCode = ProcessBuilder(*keytoolCmd).redirectErrorStream(true).start().waitFor()
+            if (exitCode != 0) {
+                throw GradleException("Failed to generate local release keystore (keytool exited with $exitCode)")
+            }
         }
         resolvedStoreFile = autoKeystore
         resolvedStorePassword = defaultPass
@@ -107,8 +110,10 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "DEFAULT_SLICER_URL", "\"$defaultSlicerUrl\"")
-        buildConfigField("String", "DEFAULT_SLICER_SECRET", "\"$defaultSlicerSecret\"")
+        fun escapeBuildConfigString(value: String): String =
+            value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+        buildConfigField("String", "DEFAULT_SLICER_URL", "\"${escapeBuildConfigString(defaultSlicerUrl)}\"")
+        buildConfigField("String", "DEFAULT_SLICER_SECRET", "\"${escapeBuildConfigString(defaultSlicerSecret)}\"")
     }
 
     buildTypes {

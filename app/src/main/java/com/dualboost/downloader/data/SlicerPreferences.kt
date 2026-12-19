@@ -70,33 +70,33 @@ object SlicerPreferences {
         val legacyUrl = legacy.getString(KEY_SLICER_URL, null)
         val legacySecret = legacy.getString(KEY_SLICER_SECRET, null)
         if (legacyUrl != null || legacySecret != null) {
-            encPrefs.edit().apply {
+            val migrated = encPrefs.edit().apply {
                 if (legacyUrl != null && encPrefs.getString(KEY_SLICER_URL, null) == null) {
                     putString(KEY_SLICER_URL, legacyUrl)
                 }
                 if (legacySecret != null && encPrefs.getString(KEY_SLICER_SECRET, null) == null) {
                     putString(KEY_SLICER_SECRET, legacySecret)
                 }
-            }.apply()
-            // Wipe legacy plaintext credentials permanently
-            legacy.edit().clear().apply()
+            }.commit()
+            // Wipe legacy plaintext credentials only after encrypted commit succeeds
+            if (migrated) {
+                legacy.edit().clear().commit()
+            }
         }
     }
 
     val DEFAULT_SLICER_URL: String
         get() = try {
-            val fromConfig = com.dualboost.downloader.BuildConfig.DEFAULT_SLICER_URL.trim()
-            if (fromConfig.isNotBlank()) fromConfig else "https://dualboost-slicer.sayyed-aquib89.workers.dev/"
+            com.dualboost.downloader.BuildConfig.DEFAULT_SLICER_URL.trim()
         } catch (_: Throwable) {
-            "https://dualboost-slicer.sayyed-aquib89.workers.dev/"
+            ""
         }
 
     val DEFAULT_SLICER_SECRET: String
         get() = try {
-            val fromConfig = com.dualboost.downloader.BuildConfig.DEFAULT_SLICER_SECRET.trim()
-            if (fromConfig.isNotBlank()) fromConfig else "9f8de164b233989405afc85c4d52e308eda4d5d97cca890778f1c8f71d03122f"
+            com.dualboost.downloader.BuildConfig.DEFAULT_SLICER_SECRET.trim()
         } catch (_: Throwable) {
-            "9f8de164b233989405afc85c4d52e308eda4d5d97cca890778f1c8f71d03122f"
+            ""
         }
 
     fun getSlicerUrl(context: Context): String {
@@ -128,14 +128,14 @@ object SlicerPreferences {
 
     const val WORKER_SCRIPT_SOURCE = """/**
  * DualBoost Cloud Slicer - Cloudflare Worker (Hardened Production Build)
- * Slices non-range web streams into HTTP 206 Partial Content byte ranges
- * for high-speed dual-network (Wi-Fi + 5G) download aggregation.
+ * Accelerates HTTP Range-capable streams across dual-network (Wi-Fi + 5G) clients
+ * and returns HTTP 501 (instead of amplifying bandwidth) when upstream lacks Range support.
  *
- * Security: Anti-SSRF, DNS Rebinding Defense, Fail-Closed Header Auth, DoS Bounds.
+ * Security: Auth-First Fail-Closed, Anti-SSRF, Strict IPv4/IPv6 + DoH Checks, DoS Bounds.
  */
 
 function timingSafeEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  if (typeof a !== "string" || typeof b !== "string") return false;
   const enc = new TextEncoder();
   const bufA = enc.encode(a);
   const bufB = enc.encode(b);
@@ -148,73 +148,130 @@ function timingSafeEqual(a, b) {
 }
 
 function isProhibitedIpv4(o1, o2, o3, o4) {
-  if (o1 === 127) return { isPrivate: true, reason: 'Loopback IPv4 addresses prohibited' };
-  if (o1 === 10) return { isPrivate: true, reason: 'Private RFC 1918 IPv4 addresses prohibited' };
-  if (o1 === 172 && o2 >= 16 && o2 <= 31) return { isPrivate: true, reason: 'Private RFC 1918 IPv4 addresses prohibited' };
-  if (o1 === 192 && o2 === 168) return { isPrivate: true, reason: 'Private RFC 1918 IPv4 addresses prohibited' };
-  if (o1 === 169 && o2 === 254) return { isPrivate: true, reason: 'Link-local and cloud metadata IPs prohibited' };
-  if (o1 === 100 && o2 >= 64 && o2 <= 127) return { isPrivate: true, reason: 'Carrier-Grade NAT IPs prohibited' };
-  if (o1 === 198 && (o2 === 18 || o2 === 19)) return { isPrivate: true, reason: 'Benchmark network IPs prohibited' };
-  if (o1 >= 240) return { isPrivate: true, reason: 'Reserved Class E IPs prohibited' };
-  if (o1 === 0) return { isPrivate: true, reason: 'Invalid or zero target IP address' };
+  if (o1 === 127)
+    return { isPrivate: true, reason: "Loopback IPv4 addresses prohibited" };
+  if (o1 === 10)
+    return {
+      isPrivate: true,
+      reason: "Private RFC 1918 IPv4 addresses prohibited",
+    };
+  if (o1 === 172 && o2 >= 16 && o2 <= 31)
+    return {
+      isPrivate: true,
+      reason: "Private RFC 1918 IPv4 addresses prohibited",
+    };
+  if (o1 === 192 && o2 === 168)
+    return {
+      isPrivate: true,
+      reason: "Private RFC 1918 IPv4 addresses prohibited",
+    };
+  if (o1 === 169 && o2 === 254)
+    return {
+      isPrivate: true,
+      reason: "Link-local and cloud metadata IPs prohibited",
+    };
+  if (o1 === 100 && o2 >= 64 && o2 <= 127)
+    return { isPrivate: true, reason: "Carrier-Grade NAT IPs prohibited" };
+  if (o1 === 198 && (o2 === 18 || o2 === 19))
+    return { isPrivate: true, reason: "Benchmark network IPs prohibited" };
+  if (o1 >= 224)
+    return { isPrivate: true, reason: "Multicast or reserved IPv4 addresses prohibited" };
+  if (o1 === 0)
+    return { isPrivate: true, reason: "Invalid or zero target IP address" };
   return { isPrivate: false };
 }
 
 function parseIpv4String(ipStr) {
-  const parts = ipStr.split('.');
+  const parts = ipStr.split(".");
   if (parts.length !== 4) return null;
-  const nums = parts.map(p => Number(p));
-  if (nums.some(n => isNaN(n) || n < 0 || n > 255)) return null;
+  if (parts.some((p) => !/^\d{1,3}${'$'}/.test(p))) return null;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
   return nums;
 }
 
+function expandIpv6ToWords(rawIp6) {
+  let clean = rawIp6.toLowerCase().replace(/^\[|\]${'$'}/g, "").trim();
+  const zoneIdx = clean.indexOf("%");
+  if (zoneIdx !== -1) clean = clean.slice(0, zoneIdx);
+
+  // Convert trailing dotted-quad IPv4 suffix into two 16-bit hex words
+  const lastColon = clean.lastIndexOf(":");
+  if (lastColon !== -1 && clean.slice(lastColon + 1).includes(".")) {
+    const v4 = parseIpv4String(clean.slice(lastColon + 1));
+    if (!v4) return null;
+    const w1 = ((v4[0] << 8) | v4[1]).toString(16);
+    const w2 = ((v4[2] << 8) | v4[3]).toString(16);
+    clean = clean.slice(0, lastColon + 1) + w1 + ":" + w2;
+  }
+
+  const halves = clean.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
+  const missing = halves.length === 2 ? 8 - (left.length + right.length) : 0;
+  if (missing < 0 || (halves.length === 1 && left.length !== 8)) return null;
+  const full = [...left, ...Array(missing).fill("0"), ...right];
+  if (full.length !== 8) return null;
+  const words = full.map((g) => (/^[0-9a-f]{1,4}${'$'}/.test(g) ? parseInt(g, 16) : NaN));
+  if (words.some((w) => isNaN(w) || w < 0 || w > 0xffff)) return null;
+  return words;
+}
+
 function isProhibitedIpv6(rawIp6) {
-  let clean = rawIp6.toLowerCase().replace(/^\[|\]${'$'}/g, '').trim();
-  if (clean === '::' || clean === '::1' || clean === '0:0:0:0:0:0:0:1' || clean === '0:0:0:0:0:0:0:0') {
-    return { isPrivate: true, reason: 'Loopback or unspecified IPv6 address prohibited' };
+  const words = expandIpv6ToWords(rawIp6);
+  if (!words) {
+    return { isPrivate: true, reason: "Invalid IPv6 address syntax" };
   }
-  // Check for IPv4-mapped IPv6 (::ffff:192.168.1.1, ::ffff:c0a8:0101, etc.)
-  if (clean.includes('::ffff:') || clean.includes(':ffff:')) {
-    const lastPart = clean.substring(clean.lastIndexOf(':') + 1);
-    if (lastPart.includes('.')) {
-      const parts = parseIpv4String(lastPart);
-      if (parts) {
-        return isProhibitedIpv4(parts[0], parts[1], parts[2], parts[3]);
-      }
+  const [w0, w1, w2, w3, w4, w5, w6, w7] = words;
+  const isAllZeroPrefix = w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0;
+
+  // :: unspecified or ::1 loopback
+  if (isAllZeroPrefix && w5 === 0 && w6 === 0 && (w7 === 0 || w7 === 1)) {
+    return { isPrivate: true, reason: "Loopback or unspecified IPv6 address prohibited" };
+  }
+  // IPv4-mapped (::ffff:0:0/96) or legacy IPv4-compatible (::/96)
+  if (isAllZeroPrefix && (w5 === 0xffff || w5 === 0)) {
+    const o1 = (w6 >> 8) & 0xff;
+    const o2 = w6 & 0xff;
+    const o3 = (w7 >> 8) & 0xff;
+    const o4 = w7 & 0xff;
+    const v4Check = isProhibitedIpv4(o1, o2, o3, o4);
+    if (v4Check.isPrivate || w5 === 0) {
+      return { isPrivate: true, reason: v4Check.reason || "Deprecated IPv4-compatible IPv6 address prohibited" };
     }
-    const segments = clean.split(':').filter(Boolean);
-    if (segments.length >= 2) {
-      const h1 = parseInt(segments[segments.length - 2], 16);
-      const h2 = parseInt(segments[segments.length - 1], 16);
-      if (!isNaN(h1) && !isNaN(h2)) {
-        const o1 = (h1 >> 8) & 0xff;
-        const o2 = h1 & 0xff;
-        const o3 = (h2 >> 8) & 0xff;
-        const o4 = h2 & 0xff;
-        return isProhibitedIpv4(o1, o2, o3, o4);
-      }
-    }
-    return { isPrivate: true, reason: 'IPv4-mapped IPv6 address prohibited' };
   }
-  // Link local fe80::/10 (fe80 - febf)
-  if (clean.startsWith('fe8') || clean.startsWith('fe9') || clean.startsWith('fea') || clean.startsWith('feb')) {
-    return { isPrivate: true, reason: 'Link-local IPv6 address prohibited' };
+  // Discard prefix 100::/64
+  if (w0 === 0x0100 && w1 === 0 && w2 === 0 && w3 === 0) {
+    return { isPrivate: true, reason: "Discard IPv6 prefix prohibited" };
   }
-  // Unique local fc00::/7 (fc00 - fdff)
-  if (clean.startsWith('fc') || clean.startsWith('fd')) {
-    return { isPrivate: true, reason: 'Unique local IPv6 address prohibited' };
+  // NAT64 well-known (64:ff9b::/96) and local-use (64:ff9b:1::/48)
+  if (w0 === 0x0064 && w1 === 0xff9b && ((w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0) || w2 === 0x0001)) {
+    return { isPrivate: true, reason: "NAT64 prefix prohibited" };
   }
-  // NAT64 64:ff9b::/96
-  if (clean.startsWith('64:ff9b:')) {
-    return { isPrivate: true, reason: 'NAT64 prefix prohibited' };
-  }
-  // 6to4 2002::/16
-  if (clean.startsWith('2002:')) {
-    return { isPrivate: true, reason: '6to4 prefix prohibited' };
+  // Teredo 2001:0000::/32
+  if (w0 === 0x2001 && w1 === 0x0000) {
+    return { isPrivate: true, reason: "Teredo IPv6 prefix prohibited" };
   }
   // Documentation 2001:db8::/32
-  if (clean.startsWith('2001:db8:') || clean.startsWith('2001:0db8:')) {
-    return { isPrivate: true, reason: 'Documentation IPv6 prefix prohibited' };
+  if (w0 === 0x2001 && w1 === 0x0db8) {
+    return { isPrivate: true, reason: "Documentation IPv6 prefix prohibited" };
+  }
+  // 6to4 2002::/16
+  if (w0 === 0x2002) {
+    return { isPrivate: true, reason: "6to4 prefix prohibited" };
+  }
+  // Unique local fc00::/7
+  if ((w0 & 0xfe00) === 0xfc00) {
+    return { isPrivate: true, reason: "Unique local IPv6 address prohibited" };
+  }
+  // Link-local fe80::/10
+  if ((w0 & 0xffc0) === 0xfe80) {
+    return { isPrivate: true, reason: "Link-local IPv6 address prohibited" };
+  }
+  // Multicast ff00::/8
+  if ((w0 & 0xff00) === 0xff00) {
+    return { isPrivate: true, reason: "Multicast IPv6 address prohibited" };
   }
   return { isPrivate: false };
 }
@@ -224,39 +281,78 @@ function validateTargetUrl(rawUrl) {
   try {
     parsed = new URL(rawUrl);
   } catch (_) {
-    return { valid: false, error: 'Invalid URL syntax' };
+    return { valid: false, error: "Invalid URL syntax" };
   }
 
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { valid: false, error: 'Prohibited protocol: Only HTTP and HTTPS are permitted' };
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return {
+      valid: false,
+      error: "Prohibited protocol: Only HTTP and HTTPS are permitted",
+    };
   }
 
   const port = parsed.port;
-  if (port && port !== '80' && port !== '443') {
-    return { valid: false, error: 'Prohibited port (' + port + '): Only standard web ports (80, 443) are permitted' };
+  if (port && port !== "80" && port !== "443") {
+    return {
+      valid: false,
+      error:
+        "Prohibited port (" +
+        port +
+        "): Only standard web ports (80, 443) are permitted",
+    };
   }
 
   const hostname = parsed.hostname.toLowerCase();
-  const blockedHostnames = ['localhost', 'metadata.google.internal', 'instance-data', '169.254.169.254'];
+  const blockedHostnames = [
+    "localhost",
+    "metadata.google.internal",
+    "instance-data",
+    "169.254.169.254",
+  ];
   if (blockedHostnames.includes(hostname)) {
-    return { valid: false, error: 'Access to internal or metadata host is strictly prohibited' };
+    return {
+      valid: false,
+      error: "Access to internal or metadata host is strictly prohibited",
+    };
   }
 
-  const blockedDynamicDns = ['nip.io', 'sslip.io', 'xip.io', 'localtest.me', 'vcap.me', 'lvh.me'];
+  const blockedDynamicDns = [
+    "nip.io",
+    "sslip.io",
+    "xip.io",
+    "localtest.me",
+    "vcap.me",
+    "lvh.me",
+  ];
   for (const service of blockedDynamicDns) {
-    if (hostname === service || hostname.endsWith('.' + service)) {
-      return { valid: false, error: 'Dynamic DNS service (' + service + ') is prohibited' };
+    if (hostname === service || hostname.endsWith("." + service)) {
+      return {
+        valid: false,
+        error: "Dynamic DNS service (" + service + ") is prohibited",
+      };
     }
   }
 
-  const blockedTlds = ['.local', '.internal', '.lan', '.home', '.corp', '.intra'];
+  const blockedTlds = [
+    ".local",
+    ".internal",
+    ".lan",
+    ".home",
+    ".corp",
+    ".intra",
+  ];
   for (const tld of blockedTlds) {
     if (hostname.endsWith(tld)) {
-      return { valid: false, error: 'Internal TLD (' + tld + ') is prohibited' };
+      return {
+        valid: false,
+        error: "Internal TLD (" + tld + ") is prohibited",
+      };
     }
   }
 
-  const ipv4Match = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  const ipv4Match = hostname.match(
+    /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})${'$'}/,
+  );
   if (ipv4Match) {
     const o1 = parseInt(ipv4Match[1], 10);
     const o2 = parseInt(ipv4Match[2], 10);
@@ -268,7 +364,7 @@ function validateTargetUrl(rawUrl) {
     }
   }
 
-  if (hostname.startsWith('[')) {
+  if (hostname.startsWith("[")) {
     const check = isProhibitedIpv6(hostname);
     if (check.isPrivate) {
       return { valid: false, error: check.reason };
@@ -279,55 +375,82 @@ function validateTargetUrl(rawUrl) {
 }
 
 async function verifyDnsResolution(hostname) {
-  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(hostname)) {
+  if (/^(\d{1,3}\.){3}\d{1,3}${'$'}/.test(hostname)) {
     return { valid: true };
   }
-  if (hostname.startsWith('[')) {
+  if (hostname.startsWith("[")) {
     return { valid: !isProhibitedIpv6(hostname).isPrivate };
   }
   try {
     const [resA, resAAAA] = await Promise.all([
-      fetch('https://cloudflare-dns.com/dns-query?name=' + encodeURIComponent(hostname) + '&type=A', { headers: { 'Accept': 'application/dns-json' } }),
-      fetch('https://cloudflare-dns.com/dns-query?name=' + encodeURIComponent(hostname) + '&type=AAAA', { headers: { 'Accept': 'application/dns-json' } })
+      fetch(
+        "https://cloudflare-dns.com/dns-query?name=" +
+          encodeURIComponent(hostname) +
+          "&type=A",
+        { headers: { Accept: "application/dns-json" } },
+      ),
+      fetch(
+        "https://cloudflare-dns.com/dns-query?name=" +
+          encodeURIComponent(hostname) +
+          "&type=AAAA",
+        { headers: { Accept: "application/dns-json" } },
+      ),
     ]);
 
-    if (!resA.ok && !resAAAA.ok) {
-      return { valid: false, error: 'Fail-closed: DNS resolution failed upstream' };
+    if (!resA.ok || !resAAAA.ok) {
+      return {
+        valid: false,
+        error: "Fail-closed: DNS resolution failed upstream",
+      };
     }
 
-    if (resA.ok) {
-      const data = await resA.json();
-      if (data.Answer && Array.isArray(data.Answer)) {
-        for (const ans of data.Answer) {
-          if (ans.type === 1 && ans.data) {
-            const parts = parseIpv4String(ans.data);
-            if (parts) {
-              const check = isProhibitedIpv4(parts[0], parts[1], parts[2], parts[3]);
-              if (check.isPrivate) {
-                return { valid: false, error: 'DNS Rebinding: Hostname resolves to prohibited private IPv4 (' + ans.data + ')' };
-              }
+    const dataA = await resA.json();
+    if (typeof dataA.Status === "number" && dataA.Status !== 0) {
+      return {
+        valid: false,
+        error: "Fail-closed: DNS A lookup returned non-zero status",
+      };
+    }
+    if (dataA.Answer && Array.isArray(dataA.Answer)) {
+      for (const ans of dataA.Answer) {
+        if (ans.type === 1 && ans.data) {
+          const parts = parseIpv4String(ans.data);
+          if (parts) {
+            const check = isProhibitedIpv4(parts[0], parts[1], parts[2], parts[3]);
+            if (check.isPrivate) {
+              return {
+                valid: false,
+                error: "DNS Rebinding: Hostname resolves to prohibited private IPv4",
+              };
             }
           }
         }
       }
     }
 
-    if (resAAAA.ok) {
-      const data = await resAAAA.json();
-      if (data.Answer && Array.isArray(data.Answer)) {
-        for (const ans of data.Answer) {
-          if (ans.type === 28 && ans.data) {
-            const check = isProhibitedIpv6(ans.data);
-            if (check.isPrivate) {
-              return { valid: false, error: 'DNS Rebinding: Hostname resolves to prohibited IPv6 (' + ans.data + ')' };
-            }
+    const dataAAAA = await resAAAA.json();
+    if (typeof dataAAAA.Status === "number" && dataAAAA.Status !== 0) {
+      return {
+        valid: false,
+        error: "Fail-closed: DNS AAAA lookup returned non-zero status",
+      };
+    }
+    if (dataAAAA.Answer && Array.isArray(dataAAAA.Answer)) {
+      for (const ans of dataAAAA.Answer) {
+        if (ans.type === 28 && ans.data) {
+          const check = isProhibitedIpv6(ans.data);
+          if (check.isPrivate) {
+            return {
+              valid: false,
+              error: "DNS Rebinding: Hostname resolves to prohibited IPv6",
+            };
           }
         }
       }
     }
     return { valid: true };
   } catch (err) {
-    return { valid: false, error: 'Fail-closed: DNS resolution error' };
+    return { valid: false, error: "Fail-closed: DNS resolution error" };
   }
 }
 
@@ -336,137 +459,226 @@ export default {
     const url = new URL(request.url);
 
     // SEC-AUDIT M-1: Public health check ping (does not disclose secret presence)
-    if (url.pathname === '/health') {
-      return new Response(JSON.stringify({
-        status: 'ok',
-        service: 'DualBoost Cloud Slicer',
-        version: '1.2.1-hardened',
-        timestamp: Date.now()
-      }), {
-        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
-      });
+    if (url.pathname === "/health") {
+      return new Response(
+        JSON.stringify({
+          status: "ok",
+          service: "DualBoost Cloud Slicer",
+          version: "1.2.1-hardened",
+          timestamp: Date.now(),
+        }),
+        {
+          headers: {
+            "Content-Type": "application/json",
+            "Access-Control-Allow-Origin": "*",
+          },
+        },
+      );
     }
 
-    if (request.method === 'OPTIONS') {
+    if (request.method === "OPTIONS") {
       return new Response(null, {
         headers: {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-          'Access-Control-Allow-Headers': 'Range, X-Slicer-Key, Content-Type'
-        }
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+          "Access-Control-Allow-Headers": "Range, X-Slicer-Key, Content-Type",
+        },
       });
     }
 
-    const targetUrl = url.searchParams.get('url');
-    if (!targetUrl) {
-      return new Response('DualBoost Cloud Slicer: Missing target URL parameter (?url=https://...)', {
-        status: 400,
-        headers: { 'Access-Control-Allow-Origin': '*' }
+    const configuredKey = env?.SECRET_KEY;
+    if (!configuredKey || configuredKey.trim() === "") {
+      return new Response(
+        JSON.stringify({
+          error: "Slicer Configuration Error",
+          message: "Worker authentication is not configured.",
+        }),
+        {
+          status: 500,
+          headers: {
+            "Content-Type": "application/json",
+            "Access-Control-Allow-Origin": "*",
+          },
+        },
+      );
+    }
+
+    // Authenticate BEFORE parsing target URL or issuing outbound DoH lookups
+    const clientKey = request.headers.get("X-Slicer-Key");
+    if (!clientKey || !timingSafeEqual(clientKey, configuredKey)) {
+      return new Response(
+        "Unauthorized: Missing or invalid X-Slicer-Key header",
+        {
+          status: 401,
+          headers: { "Access-Control-Allow-Origin": "*" },
+        },
+      );
+    }
+
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new Response("Method Not Allowed", {
+        status: 405,
+        headers: {
+          Allow: "GET, HEAD, OPTIONS",
+          "Access-Control-Allow-Origin": "*",
+        },
       });
+    }
+
+    const targetUrl = url.searchParams.get("url");
+    if (!targetUrl) {
+      return new Response(
+        "DualBoost Cloud Slicer: Missing target URL parameter (?url=https://...)",
+        {
+          status: 400,
+          headers: { "Access-Control-Allow-Origin": "*" },
+        },
+      );
     }
 
     const ssrfCheck = validateTargetUrl(targetUrl);
     if (!ssrfCheck.valid) {
-      return new Response(`DualBoost Cloud Slicer Security Alert: ${'$'}{ssrfCheck.error}`, {
-        status: 403,
-        headers: { 'Access-Control-Allow-Origin': '*' }
-      });
+      return new Response(
+        `DualBoost Cloud Slicer Security Alert: ${'$'}{ssrfCheck.error}`,
+        {
+          status: 403,
+          headers: { "Access-Control-Allow-Origin": "*" },
+        },
+      );
     }
 
     const dnsCheck = await verifyDnsResolution(ssrfCheck.parsed.hostname);
     if (!dnsCheck.valid) {
-      return new Response(`DualBoost Cloud Slicer Security Alert: ${'$'}{dnsCheck.error}`, {
-        status: 403,
-        headers: { 'Access-Control-Allow-Origin': '*' }
-      });
+      return new Response(
+        `DualBoost Cloud Slicer Security Alert: ${'$'}{dnsCheck.error}`,
+        {
+          status: 403,
+          headers: { "Access-Control-Allow-Origin": "*" },
+        },
+      );
     }
 
     const resolvedHostname = ssrfCheck.parsed.hostname;
 
-    const configuredKey = env?.SECRET_KEY;
-    if (!configuredKey || configuredKey.trim() === '') {
-      return new Response(JSON.stringify({
-        error: 'Slicer Configuration Error',
-        message: 'SECRET_KEY is not configured in Cloudflare Worker environment variables. Set SECRET_KEY in Cloudflare Dashboard to enable secure slicing.'
-      }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+    const rangeHeader = request.headers.get("Range");
+    if (rangeHeader && !/^bytes=(\d+-\d*|-\d+)${'$'}/i.test(rangeHeader.trim())) {
+      return new Response("Bad Request: Malformed or multi-range header", {
+        status: 400,
+        headers: { "Access-Control-Allow-Origin": "*" },
       });
     }
 
-    const clientKey = request.headers.get('X-Slicer-Key');
-    if (!clientKey || !timingSafeEqual(clientKey, configuredKey)) {
-      return new Response('Unauthorized: Missing or invalid X-Slicer-Key header', {
-        status: 401,
-        headers: { 'Access-Control-Allow-Origin': '*' }
-      });
-    }
-
-    const rangeHeader = request.headers.get('Range');
-    if (!rangeHeader || !rangeHeader.startsWith('bytes=')) {
+    if (!rangeHeader) {
       // SEC-AUDIT M-2: Enforce redirect: 'manual' to prevent SSRF redirect bypass
-      const response = await fetch(targetUrl, {
-        method: request.method,
-        redirect: 'manual',
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-        },
-        cf: {
-          resolveOverride: resolvedHostname
-        }
-      });
-
-      if (response.status >= 300 && response.status < 400) {
-        return new Response('DualBoost Cloud Slicer Security Alert: Upstream redirects prohibited', {
-          status: 403,
-          headers: { 'Access-Control-Allow-Origin': '*' }
+      let response;
+      try {
+        response = await fetch(targetUrl, {
+          method: request.method,
+          redirect: "manual",
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          },
+          cf: {
+            resolveOverride: resolvedHostname,
+          },
+        });
+      } catch (_) {
+        return new Response(JSON.stringify({ error: "Upstream fetch failed" }), {
+          status: 502,
+          headers: {
+            "Content-Type": "application/json",
+            "Access-Control-Allow-Origin": "*",
+          },
         });
       }
 
+      if (response.status >= 300 && response.status < 400) {
+        try {
+          await response.body?.cancel();
+        } catch (_) {}
+        return new Response(
+          "DualBoost Cloud Slicer Security Alert: Upstream redirects prohibited",
+          {
+            status: 403,
+            headers: { "Access-Control-Allow-Origin": "*" },
+          },
+        );
+      }
+
       const newHeaders = new Headers(response.headers);
-      newHeaders.set('Access-Control-Allow-Origin', '*');
-      newHeaders.set('Accept-Ranges', 'bytes');
-      return new Response(response.body, { status: response.status, headers: newHeaders });
+      newHeaders.set("Access-Control-Allow-Origin", "*");
+      return new Response(response.body, {
+        status: response.status,
+        headers: newHeaders,
+      });
     }
 
     // SEC-AUDIT M-2: Forward Range with redirect: 'manual'
-    const forwardResponse = await fetch(targetUrl, {
-      method: 'GET',
-      redirect: 'manual',
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        'Range': rangeHeader
-      },
-      cf: {
-        resolveOverride: resolvedHostname
-      }
-    });
+    let forwardResponse;
+    try {
+      forwardResponse = await fetch(targetUrl, {
+        method: "GET",
+        redirect: "manual",
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          Range: rangeHeader.trim(),
+        },
+        cf: {
+          resolveOverride: resolvedHostname,
+        },
+      });
+    } catch (_) {
+      return new Response(JSON.stringify({ error: "Upstream fetch failed" }), {
+        status: 502,
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
+    }
 
     if (forwardResponse.status >= 300 && forwardResponse.status < 400) {
-      return new Response('DualBoost Cloud Slicer Security Alert: Upstream redirects prohibited', {
-        status: 403,
-        headers: { 'Access-Control-Allow-Origin': '*' }
-      });
+      try {
+        await forwardResponse.body?.cancel();
+      } catch (_) {}
+      return new Response(
+        "DualBoost Cloud Slicer Security Alert: Upstream redirects prohibited",
+        {
+          status: 403,
+          headers: { "Access-Control-Allow-Origin": "*" },
+        },
+      );
     }
 
     if (forwardResponse.status === 206) {
       const newHeaders = new Headers(forwardResponse.headers);
-      newHeaders.set('Access-Control-Allow-Origin', '*');
-      newHeaders.set('Accept-Ranges', 'bytes');
-      return new Response(forwardResponse.body, { status: 206, headers: newHeaders });
+      newHeaders.set("Access-Control-Allow-Origin", "*");
+      newHeaders.set("Accept-Ranges", "bytes");
+      return new Response(forwardResponse.body, {
+        status: 206,
+        headers: newHeaders,
+      });
     }
 
     // SEC-AUDIT M-6: If origin does NOT honor Range (e.g. returns 200 instead of 206),
     // cancel upstream body immediately to prevent O(n^2) bandwidth amplification!
-    try { await forwardResponse.body?.cancel(); } catch (_) {}
-    return new Response('DualBoost Cloud Slicer: Upstream origin does not support HTTP Range requests', {
-      status: 501,
-      statusText: 'Not Implemented',
-      headers: {
-        'X-Slicer-Error': 'Upstream does not support Range requests',
-        'Access-Control-Allow-Origin': '*'
-      }
-    });
-  }
-};"""
+    try {
+      await forwardResponse.body?.cancel();
+    } catch (_) {}
+    return new Response(
+      "DualBoost Cloud Slicer: Upstream origin does not support HTTP Range requests",
+      {
+        status: 501,
+        statusText: "Not Implemented",
+        headers: {
+          "X-Slicer-Error": "Upstream does not support Range requests",
+          "Access-Control-Allow-Origin": "*",
+        },
+      },
+    );
+  },
+};
+"""
 }

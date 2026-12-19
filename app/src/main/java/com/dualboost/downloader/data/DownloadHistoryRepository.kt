@@ -30,6 +30,7 @@ class DownloadHistoryRepository(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val writeMutex = Mutex()
+    private val stateLock = Any()
 
     internal val historyFile: File by lazy {
         historyFileOverride ?: File(context.noBackupFilesDir ?: context.filesDir, HISTORY_FILE_NAME)
@@ -65,25 +66,29 @@ class DownloadHistoryRepository(
     }
 
     /**
-     * Records a completed download. Updates in-memory StateFlow immediately,
-     * then commits asynchronously to disk.
+     * Records a completed download. Updates in-memory StateFlow atomically under [stateLock],
+     * sorted descending by timestamp, then commits snapshot to disk under [writeMutex].
      */
     fun recordDownload(item: DownloadHistoryItem) {
-        val currentList = _historyItems.value.toMutableList()
-        // Remove duplicate entry if it matches same file path or ID
-        currentList.removeAll { it.filePath == item.filePath || it.id == item.id }
-        currentList.add(0, item)
+        synchronized(stateLock) {
+            val currentList = _historyItems.value.toMutableList()
+            // Remove duplicate entry if it matches same file path or ID
+            currentList.removeAll { it.filePath == item.filePath || it.id == item.id }
+            currentList.add(item)
+            currentList.sortByDescending { it.timestamp }
 
-        // Cap maximum history size to 200 entries to prevent boundless growth
-        if (currentList.size > MAX_HISTORY_ITEMS) {
-            currentList.subList(MAX_HISTORY_ITEMS, currentList.size).clear()
+            // Cap maximum history size to 200 entries to prevent boundless growth
+            if (currentList.size > MAX_HISTORY_ITEMS) {
+                currentList.subList(MAX_HISTORY_ITEMS, currentList.size).clear()
+            }
+            _historyItems.value = currentList
         }
-        _historyItems.value = currentList
 
         scope.launch {
             writeMutex.withLock {
                 withContext(ioDispatcher) {
-                    saveToDiskLocked(_historyItems.value)
+                    val snapshot = synchronized(stateLock) { _historyItems.value }
+                    saveToDiskLocked(snapshot)
                 }
             }
         }
@@ -95,14 +100,18 @@ class DownloadHistoryRepository(
     suspend fun recordDownloadSync(item: DownloadHistoryItem) {
         writeMutex.withLock {
             withContext(ioDispatcher) {
-                val currentList = _historyItems.value.toMutableList()
-                currentList.removeAll { it.filePath == item.filePath || it.id == item.id }
-                currentList.add(0, item)
-                if (currentList.size > MAX_HISTORY_ITEMS) {
-                    currentList.subList(MAX_HISTORY_ITEMS, currentList.size).clear()
+                val updated = synchronized(stateLock) {
+                    val currentList = _historyItems.value.toMutableList()
+                    currentList.removeAll { it.filePath == item.filePath || it.id == item.id }
+                    currentList.add(item)
+                    currentList.sortByDescending { it.timestamp }
+                    if (currentList.size > MAX_HISTORY_ITEMS) {
+                        currentList.subList(MAX_HISTORY_ITEMS, currentList.size).clear()
+                    }
+                    _historyItems.value = currentList
+                    currentList
                 }
-                _historyItems.value = currentList
-                saveToDiskLocked(currentList)
+                saveToDiskLocked(updated)
             }
         }
     }
@@ -115,19 +124,22 @@ class DownloadHistoryRepository(
     suspend fun deleteItem(itemId: String, deleteFileFromDisk: Boolean): Boolean {
         return writeMutex.withLock {
             withContext(ioDispatcher) {
-                val currentList = _historyItems.value.toMutableList()
-                val targetIndex = currentList.indexOfFirst { it.id == itemId }
-                if (targetIndex == -1) return@withContext false
-
-                val targetItem = currentList[targetIndex]
+                val (targetItem, updated) = synchronized(stateLock) {
+                    val currentList = _historyItems.value.toMutableList()
+                    val targetIndex = currentList.indexOfFirst { it.id == itemId }
+                    if (targetIndex == -1) return@withContext false
+                    val removed = currentList.removeAt(targetIndex)
+                    removed to currentList
+                }
 
                 if (deleteFileFromDisk) {
                     deletePhysicalFile(targetItem)
                 }
 
-                currentList.removeAt(targetIndex)
-                saveToDiskLocked(currentList)
-                _historyItems.value = currentList
+                saveToDiskLocked(updated)
+                synchronized(stateLock) {
+                    _historyItems.value = updated
+                }
                 true
             }
         }
@@ -140,14 +152,16 @@ class DownloadHistoryRepository(
     suspend fun clearAll(deleteFilesFromDisk: Boolean) {
         writeMutex.withLock {
             withContext(ioDispatcher) {
-                val currentList = _historyItems.value
+                val currentList = synchronized(stateLock) { _historyItems.value }
                 if (deleteFilesFromDisk) {
                     for (item in currentList) {
                         deletePhysicalFile(item)
                     }
                 }
                 saveToDiskLocked(emptyList())
-                _historyItems.value = emptyList()
+                synchronized(stateLock) {
+                    _historyItems.value = emptyList()
+                }
             }
         }
     }
@@ -205,21 +219,41 @@ class DownloadHistoryRepository(
     private fun isSafeHistoryDeletePath(file: File): Boolean {
         return try {
             val fileCanonical = file.canonicalPath
+            // Explicitly deny private app state directories even if test contexts nest them under external dir
+            val deniedRoots = listOfNotNull(
+                context.noBackupFilesDir,
+                context.cacheDir
+            )
+            if (deniedRoots.any { root ->
+                    val rootCanonical = root.canonicalPath
+                    fileCanonical == rootCanonical || fileCanonical.startsWith(rootCanonical + File.separator)
+                }
+            ) {
+                return false
+            }
+            if (file.name == HISTORY_FILE_NAME || file.name == DownloadQueueRepository.QUEUE_FILE_NAME || file.name.endsWith(".dualboost_meta")) {
+                return false
+            }
             val allowedRoots = listOfNotNull(
                 context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                context.getExternalFilesDir(null),
-                context.filesDir,
-                context.noBackupFilesDir,
-                context.cacheDir,
                 try { Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) } catch (_: Throwable) { null }
             )
             allowedRoots.any { root ->
                 val rootCanonical = root.canonicalPath
-                fileCanonical == rootCanonical || fileCanonical.startsWith(rootCanonical + File.separator)
+                fileCanonical.startsWith(rootCanonical + File.separator)
             }
         } catch (_: Exception) {
             false
         }
+    }
+
+    private fun isSafeContentDeleteUri(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
+        val authority = uri.authority?.lowercase(java.util.Locale.ROOT) ?: return false
+        return scheme == "content" && (
+            authority == "media" ||
+                authority == "${context.packageName}.fileprovider".lowercase(java.util.Locale.ROOT)
+            )
     }
 
     private fun deletePhysicalFile(item: DownloadHistoryItem) {
@@ -243,11 +277,15 @@ class DownloadHistoryRepository(
                 Log.w(TAG, "Refusing to delete physical file outside download directories: ${item.filePath}")
             }
 
-            // Attempt to remove via MediaStore ContentResolver if URI is present
+            // Attempt to remove via MediaStore ContentResolver only for trusted content URIs
             item.contentUriString?.let { uriStr ->
                 try {
                     val uri = Uri.parse(uriStr)
-                    context.contentResolver?.delete(uri, null, null)
+                    if (isSafeContentDeleteUri(uri)) {
+                        context.contentResolver?.delete(uri, null, null)
+                    } else {
+                        Log.w(TAG, "Refusing to delete untrusted content URI")
+                    }
                 } catch (_: Exception) {}
             }
         } catch (e: Exception) {
@@ -263,17 +301,14 @@ class DownloadHistoryRepository(
                 parentDir.mkdirs()
             }
 
-            // SEC-AUDIT M-2: Atomic file write using POSIX rename (no delete-then-rename gap)
-            // On Android's ext4/f2fs, renameTo() atomically replaces the target file
-            val tempFile = File(parentDir, "${historyFile.name}.tmp")
+            // SEC-AUDIT M-2: Atomic file write using POSIX rename with unique temp name
+            val tempFile = File(parentDir, "${historyFile.name}.${System.nanoTime()}.tmp")
             tempFile.writeText(jsonText)
-            val renamed = tempFile.renameTo(historyFile)
-            if (!renamed) {
-                if (historyFile.exists()) historyFile.delete()
-                val retry = tempFile.renameTo(historyFile)
-                if (!retry) {
+            if (!tempFile.renameTo(historyFile)) {
+                try {
                     tempFile.copyTo(historyFile, overwrite = true)
-                    tempFile.delete()
+                } finally {
+                    runCatching { tempFile.delete() }
                 }
             }
         } catch (e: Exception) {

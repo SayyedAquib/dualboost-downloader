@@ -46,7 +46,14 @@ class CrashVault(
             
         """.trimIndent()
 
-        crashFile.appendText(crashDump)
+        synchronized(FILE_LOCK) {
+            crashFile.appendText(crashDump)
+            if (crashFile.length() > MAX_CRASH_LOG_BYTES) {
+                val bytes = crashFile.readBytes()
+                val keepStart = (bytes.size - MAX_CRASH_LOG_BYTES.toInt()).coerceAtLeast(0)
+                crashFile.writeBytes(bytes.copyOfRange(keepStart, bytes.size))
+            }
+        }
         Log.e(TAG, "Crash logged to vault at ${crashFile.absolutePath}")
         return crashFile
     }
@@ -66,6 +73,8 @@ class CrashVault(
     companion object {
         private const val TAG = "CrashVault"
         const val CRASH_LOG_FILE = "crash_vault.log"
+        const val MAX_CRASH_LOG_BYTES = 256 * 1024L
+        private val FILE_LOCK = Any()
 
         fun install(context: Context): CrashVault {
             val vault = CrashVault(context.applicationContext)
@@ -74,20 +83,29 @@ class CrashVault(
         }
 
         fun sanitizeCrashLog(raw: String): String {
-            val urlRegex = Regex("""https?://[^\s"'<>]+""")
-            return urlRegex.replace(raw) { match ->
+            var sanitized = raw
+            // Redact sensitive headers
+            sanitized = sanitized.replace(
+                Regex("""(?i)\b(X-Slicer-Key|Authorization)\s*[:=]\s*(?:Bearer\s+)?[^\s,;]+"""),
+                "$1: [REDACTED]"
+            )
+            // Redact URLs across http/https/ftp/ftps/ws/wss, stripping userinfo, path, query, and fragment
+            val urlRegex = Regex("""(?:https?|ftps?|wss?)://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+            sanitized = urlRegex.replace(sanitized) { match ->
                 val fullUrl = match.value
                 val schemeEnd = fullUrl.indexOf("://")
                 if (schemeEnd != -1) {
                     val scheme = fullUrl.substring(0, schemeEnd)
                     val rest = fullUrl.substring(schemeEnd + 3)
-                    val slashIdx = rest.indexOf('/')
-                    val host = if (slashIdx != -1) rest.substring(0, slashIdx) else rest
-                    "$scheme://$host/[REDACTED]"
+                    val delimIdx = rest.indexOfAny(charArrayOf('/', '?', '#'))
+                    val authority = if (delimIdx != -1) rest.substring(0, delimIdx) else rest
+                    val hostOnly = authority.substringAfterLast('@')
+                    "$scheme://$hostOnly/[REDACTED]"
                 } else {
                     "[REDACTED_URL]"
                 }
             }
+            return sanitized
         }
     }
 }

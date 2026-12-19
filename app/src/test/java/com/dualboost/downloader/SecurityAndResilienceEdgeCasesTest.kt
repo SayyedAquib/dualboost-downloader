@@ -140,8 +140,8 @@ class SecurityAndResilienceEdgeCasesTest {
                 val end = match?.groupValues?.get(2)?.toInt() ?: (totalSize - 1)
                 val expectedChunkLength = (end - start + 1)
 
-                // Simulate truncation on the first attempt of chunk 0 (0 - 4194303)
-                if (start == 0 && chunk0AttemptCount.incrementAndGet() == 1) {
+                // Count any request covering chunk 0 (initial start=0, full retry start=0, or speculative tail hedge start<4MB)
+                if (start < 4 * 1024 * 1024 && chunk0AttemptCount.incrementAndGet() == 1 && start == 0) {
                     // Send only 512 KB instead of full 4 MB, then close stream
                     val truncatedLength = 512 * 1024
                     val truncatedSlice = testBytes.copyOfRange(start, start + truncatedLength)

@@ -80,40 +80,50 @@ class DualInterfaceCircuitBreaker(
     private val lastTripTimeCellular = AtomicLong(0L)
     private val tripCountWifi = AtomicInteger(0)
     private val tripCountCellular = AtomicInteger(0)
+    @Volatile private var lastWifiAvailable: Boolean = true
+    @Volatile private var lastCellularAvailable: Boolean = true
 
     private val _snapshot = MutableStateFlow(CircuitBreakerSnapshot())
     val snapshot: StateFlow<CircuitBreakerSnapshot> = _snapshot.asStateFlow()
 
     fun isExhausted(): Boolean = isExhausted.get()
 
+    @Synchronized
     fun recordSuccess(interfaceType: NetworkInterfaceType) {
         when (interfaceType) {
             NetworkInterfaceType.WIFI -> {
                 wifiFailures.set(0)
                 tripCountWifi.set(0)
+                lastTripTimeWifi.set(0L)
             }
             NetworkInterfaceType.CELLULAR -> {
                 cellularFailures.set(0)
                 tripCountCellular.set(0)
+                lastTripTimeCellular.set(0L)
             }
             NetworkInterfaceType.DEFAULT -> {
                 wifiFailures.set(0)
                 cellularFailures.set(0)
                 tripCountWifi.set(0)
                 tripCountCellular.set(0)
+                lastTripTimeWifi.set(0L)
+                lastTripTimeCellular.set(0L)
             }
         }
+        recoveryCycles.set(0)
         publishSnapshot()
     }
 
+    @Synchronized
     fun recordFailure(
         interfaceType: NetworkInterfaceType,
         currentTimeMs: Long = System.currentTimeMillis()
     ): CircuitBreakerState {
+        val wasHalfOpen = evaluateInterfaceOnly(interfaceType, currentTimeMs) == CircuitBreakerState.HALF_OPEN
         val failures = when (interfaceType) {
-            NetworkInterfaceType.WIFI -> {
+            NetworkInterfaceType.WIFI, NetworkInterfaceType.DEFAULT -> {
                 val f = wifiFailures.incrementAndGet()
-                if (f >= failureThreshold) {
+                if (f == failureThreshold || wasHalfOpen) {
                     lastTripTimeWifi.set(currentTimeMs)
                     tripCountWifi.incrementAndGet()
                 }
@@ -121,17 +131,9 @@ class DualInterfaceCircuitBreaker(
             }
             NetworkInterfaceType.CELLULAR -> {
                 val f = cellularFailures.incrementAndGet()
-                if (f >= failureThreshold) {
+                if (f == failureThreshold || wasHalfOpen) {
                     lastTripTimeCellular.set(currentTimeMs)
                     tripCountCellular.incrementAndGet()
-                }
-                f
-            }
-            NetworkInterfaceType.DEFAULT -> {
-                val f = wifiFailures.incrementAndGet()
-                if (f >= failureThreshold) {
-                    lastTripTimeWifi.set(currentTimeMs)
-                    tripCountWifi.incrementAndGet()
                 }
                 f
             }
@@ -225,6 +227,7 @@ class DualInterfaceCircuitBreaker(
      * Executes coordinated recovery when both interfaces trip.
      * Returns the current recovery cycle attempt (1..3), or null if exhausted.
      */
+    @Synchronized
     fun attemptCoordinatedRecovery(): Int? {
         if (isExhausted.get()) return null
         val cycle = recoveryCycles.incrementAndGet()
@@ -238,6 +241,25 @@ class DualInterfaceCircuitBreaker(
             publishSnapshot()
             null
         }
+    }
+
+    /**
+     * Starts a coordinated recovery cycle only if both interfaces are still tripped
+     * (or unavailable), preventing multiple concurrent workers from burning all cycles
+     * during a single outage burst. Returns null if another worker already started recovery
+     * or if the breaker is exhausted (check [isExhausted]).
+     */
+    @Synchronized
+    fun attemptCoordinatedRecoveryIfStillTripped(
+        isWifiAvailable: Boolean,
+        isCellularAvailable: Boolean,
+        currentTimeMs: Long = System.currentTimeMillis()
+    ): Int? {
+        if (isExhausted.get()) return null
+        val wifiReady = isWifiAvailable && isInterfaceCapable(NetworkInterfaceType.WIFI, currentTimeMs)
+        val cellReady = isCellularAvailable && isInterfaceCapable(NetworkInterfaceType.CELLULAR, currentTimeMs)
+        if (wifiReady || cellReady) return null
+        return attemptCoordinatedRecovery()
     }
 
     fun calculateRecoveryBackoffMs(): Long {
@@ -264,17 +286,19 @@ class DualInterfaceCircuitBreaker(
     }
 
     fun refreshSnapshot(
-        isWifiAvailable: Boolean = true,
-        isCellularAvailable: Boolean = true,
+        isWifiAvailable: Boolean = lastWifiAvailable,
+        isCellularAvailable: Boolean = lastCellularAvailable,
         currentTimeMs: Long = System.currentTimeMillis()
     ): CircuitBreakerSnapshot {
+        lastWifiAvailable = isWifiAvailable
+        lastCellularAvailable = isCellularAvailable
         val snap = computeSnapshot(isWifiAvailable, isCellularAvailable, currentTimeMs)
         _snapshot.value = snap
         return snap
     }
 
     private fun publishSnapshot(currentTimeMs: Long = System.currentTimeMillis()) {
-        _snapshot.value = computeSnapshot(true, true, currentTimeMs)
+        _snapshot.value = computeSnapshot(lastWifiAvailable, lastCellularAvailable, currentTimeMs)
     }
 
     private fun computeSnapshot(
@@ -301,11 +325,11 @@ class DualInterfaceCircuitBreaker(
         val cellEff = evaluateState(NetworkInterfaceType.CELLULAR, wifiReady, currentTimeMs)
 
         val aggregate = when {
-            rawWifi == CircuitBreakerState.HEALTHY && rawCell == CircuitBreakerState.HEALTHY ->
+            isWifiAvailable && isCellularAvailable && rawWifi == CircuitBreakerState.HEALTHY && rawCell == CircuitBreakerState.HEALTHY ->
                 CircuitBreakerAggregateState.BothHealthy
-            rawWifi != CircuitBreakerState.HEALTHY && cellReady ->
+            (!isWifiAvailable || rawWifi != CircuitBreakerState.HEALTHY) && cellReady ->
                 CircuitBreakerAggregateState.FailoverActive(NetworkInterfaceType.WIFI, wifiEff, NetworkInterfaceType.CELLULAR)
-            rawCell != CircuitBreakerState.HEALTHY && wifiReady ->
+            (!isCellularAvailable || rawCell != CircuitBreakerState.HEALTHY) && wifiReady ->
                 CircuitBreakerAggregateState.FailoverActive(NetworkInterfaceType.CELLULAR, cellEff, NetworkInterfaceType.WIFI)
             else ->
                 CircuitBreakerAggregateState.BothTripped(cycle, maxRecoveryCycles)

@@ -12,20 +12,23 @@ object SocialMediaDetector {
     private val TRACKING_PARAMS = setOf(
         "si", "igsh", "utm_source", "utm_medium", "utm_campaign", "utm_term",
         "utm_content", "fbclid", "gclid", "feature", "ref", "ref_src",
-        "share_id", "s", "t"
+        "share_id", "s"
     )
 
     /**
      * Identifies the social media platform from a raw URL.
-     * Returns null if the URL belongs to a general web file or unsupported domain.
+     * Returns null if the URL belongs to a general web file, cleartext http:// link, or unsupported domain.
      */
     fun detectPlatform(url: String): SocialPlatform? {
         val trimmed = url.trim()
-        if (!trimmed.startsWith("http://", ignoreCase = true) && !trimmed.startsWith("https://", ignoreCase = true)) {
+        // App enforces HTTPS-only (usesCleartextTraffic=false)
+        if (!trimmed.startsWith("https://", ignoreCase = true)) {
             return null
         }
 
-        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        val uri = runCatching { URI(trimmed) }.getOrNull()
+            ?: runCatching { URI(trimmed.replace(" ", "%20")) }.getOrNull()
+            ?: return null
         val host = uri.host?.lowercase(Locale.ROOT) ?: return null
 
         return when {
@@ -72,32 +75,35 @@ object SocialMediaDetector {
      */
     fun cleanUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim()
-        val queryIndex = trimmed.indexOf('?')
+        val fragmentIdx = trimmed.indexOf('#')
+        val withoutFragment = if (fragmentIdx != -1) trimmed.substring(0, fragmentIdx) else trimmed
+        val fragment = if (fragmentIdx != -1) trimmed.substring(fragmentIdx) else ""
+
+        val queryIndex = withoutFragment.indexOf('?')
         if (queryIndex == -1) return trimmed
 
-        val base = trimmed.substring(0, queryIndex)
-        val queryString = trimmed.substring(queryIndex + 1)
-        val platform = detectPlatform(trimmed)
+        val base = withoutFragment.substring(0, queryIndex)
+        val queryString = withoutFragment.substring(queryIndex + 1)
+        val platform = detectPlatform(withoutFragment)
 
         val preservedParams = mutableListOf<String>()
         val queryParts = queryString.split('&')
 
         for (part in queryParts) {
             val key = part.substringBefore('=').lowercase(Locale.ROOT)
-            // Preserve YouTube 'v' query param
-            if (platform == SocialPlatform.YOUTUBE && (key == "v" || key == "list")) {
+            if (platform == SocialPlatform.YOUTUBE && (key == "v" || key == "list" || key == "t")) {
                 preservedParams.add(part)
             } else if (platform == SocialPlatform.FACEBOOK && key == "v") {
                 preservedParams.add(part)
-            } else if (!TRACKING_PARAMS.contains(key) && !key.startsWith("utm_")) {
+            } else if (!TRACKING_PARAMS.contains(key) && !key.startsWith("utm_") && key != "t") {
                 preservedParams.add(part)
             }
         }
 
         return if (preservedParams.isEmpty()) {
-            base
+            "$base$fragment"
         } else {
-            "$base?${preservedParams.joinToString("&")}"
+            "$base?${preservedParams.joinToString("&")}$fragment"
         }
     }
 }

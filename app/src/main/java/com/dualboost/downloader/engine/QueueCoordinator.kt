@@ -10,7 +10,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,6 +36,7 @@ class QueueCoordinator(
     val maxConcurrentDownloads: StateFlow<Int> = _maxConcurrentDownloads.asStateFlow()
 
     private var observerJob: Job? = null
+    @Volatile private var currentActiveUrl: String? = null
 
     init {
         startObservingDownloadState()
@@ -50,12 +50,16 @@ class QueueCoordinator(
         }
         _queuePhase.value = next
         _isQueueActive.value = next.isRunning
+        if (next !is QueuePhase.Running) {
+            currentActiveUrl = null
+        }
     }
 
     private fun startObservingDownloadState() {
-        observerJob?.cancel()
+        if (observerJob?.isActive == true) return
         observerJob = scope.launch {
-            dispatcher.downloadState.collectLatest { state ->
+            // Use collect (never collectLatest) so terminal states aren't dropped during disk writes
+            dispatcher.downloadState.collect { state ->
                 handleDownloadStateChange(state)
             }
         }
@@ -65,10 +69,12 @@ class QueueCoordinator(
         mutex.withLock {
             val currentActiveId = _queuePhase.value.currentActiveItemId ?: return
             val items = queueRepository.queueItems.value
-            if (items.none { it.id == currentActiveId }) {
+            val activeItem = items.firstOrNull { it.id == currentActiveId }
+            if (activeItem == null) {
                 setQueuePhaseLocked(QueuePhase.Idle)
                 return
             }
+            val expectedUrl = currentActiveUrl ?: activeItem.url
 
             when (state) {
                 is DownloadState.Downloading -> {
@@ -83,16 +89,19 @@ class QueueCoordinator(
                     advanceOrFinishLocked()
                 }
                 is DownloadState.Failed -> {
+                    if (state.url.isNotBlank() && state.url != expectedUrl) return
                     queueRepository.updateStatusSync(currentActiveId, QueueItemStatus.FAILED, errorMessage = state.error)
                     advanceOrFinishLocked()
                 }
                 is DownloadState.ThreatDetected -> {
+                    if (state.url.isNotBlank() && state.url != expectedUrl) return
                     val threatTypeName = state.threat.threatType?.name ?: "UNKNOWN"
                     val threatMsg = "[VIRUS BLOCKED: $threatTypeName] ${state.threat.description}"
                     queueRepository.updateStatusSync(currentActiveId, QueueItemStatus.THREAT_DETECTED, errorMessage = threatMsg)
                     advanceOrFinishLocked()
                 }
                 is DownloadState.Paused -> {
+                    if (state.url.isNotBlank() && state.url != expectedUrl) return
                     queueRepository.updateStatusSync(currentActiveId, QueueItemStatus.PAUSED)
                     setQueuePhaseLocked(QueuePhase.Paused)
                 }
@@ -110,7 +119,8 @@ class QueueCoordinator(
             setQueuePhaseLocked(QueuePhase.Idle)
             return
         }
-        _queuePhase.value = QueuePhase.Running(activeItemId = null)
+        currentActiveUrl = null
+        setQueuePhaseLocked(QueuePhase.Running(activeItemId = null))
         val dispatched = dispatchNextQueuedItemLocked()
         if (!dispatched) {
             setQueuePhaseLocked(QueuePhase.Idle)
@@ -118,9 +128,13 @@ class QueueCoordinator(
     }
 
     fun startQueue() {
+        startObservingDownloadState()
         scope.launch {
             mutex.withLock {
                 if (_queuePhase.value is QueuePhase.Running && _queuePhase.value.currentActiveItemId != null) {
+                    return@withLock
+                }
+                if (_queuePhase.value !is QueuePhase.Running && dispatcher.downloadState.value.isTransferInProgress) {
                     return@withLock
                 }
                 setQueuePhaseLocked(QueuePhase.Running(activeItemId = null))
@@ -146,12 +160,16 @@ class QueueCoordinator(
     }
 
     fun setMaxConcurrentDownloads(limit: Int) {
-        _maxConcurrentDownloads.value = limit.coerceIn(1, 2)
+        // DualDownloaderEngine runs a single active transfer session; clamp to 1 to stay truthful
+        _maxConcurrentDownloads.value = limit.coerceIn(1, 1)
     }
 
     fun stop() {
         observerJob?.cancel()
         observerJob = null
+        currentActiveUrl = null
+        _queuePhase.value = QueuePhase.Idle
+        _isQueueActive.value = false
     }
 
     private suspend fun dispatchNextQueuedItemLocked(): Boolean {
@@ -164,8 +182,8 @@ class QueueCoordinator(
             ?: items.firstOrNull { it.status == QueueItemStatus.PAUSED }
             ?: return false
 
-        _queuePhase.value = QueuePhase.Running(activeItemId = nextItem.id)
-        _isQueueActive.value = true
+        currentActiveUrl = nextItem.url
+        setQueuePhaseLocked(QueuePhase.Running(activeItemId = nextItem.id))
         queueRepository.updateStatusSync(nextItem.id, QueueItemStatus.DOWNLOADING)
         dispatcher.startDownload(nextItem.url, forceSequentialMode = nextItem.isSequentialMode)
         return true

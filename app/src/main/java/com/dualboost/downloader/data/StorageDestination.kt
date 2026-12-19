@@ -29,12 +29,14 @@ data class StorageDestination(
                 File(customPath)
             }
             relativePath.isNotBlank() -> {
-                val publicBase = basePublicDir ?: getPublicDownloadsDir()
-                if (publicBase != null) {
-                    File(publicBase, relativePath)
-                } else {
-                    File(getFallbackDir(context), relativePath)
-                }
+                val baseDir = basePublicDir ?: getPublicDownloadsDir() ?: getFallbackDir(context)
+                val candidate = File(baseDir, relativePath)
+                val isContained = runCatching {
+                    val baseCanon = baseDir.canonicalPath
+                    val candCanon = candidate.canonicalPath
+                    candCanon == baseCanon || candCanon.startsWith(baseCanon + File.separator)
+                }.getOrDefault(false)
+                if (isContained) candidate else baseDir
             }
             else -> {
                 basePublicDir ?: getPublicDownloadsDir() ?: getFallbackDir(context)

@@ -23,14 +23,17 @@ enum class DownloadChannelMode(val displayLabel: String) {
         fun resolve(
             supportsRanges: Boolean,
             wifiDownloadedBytes: Long,
-            cellularDownloadedBytes: Long
+            cellularDownloadedBytes: Long,
+            isWifiAvailable: Boolean = true
         ): DownloadChannelMode {
             if (supportsRanges) return DUAL_CHANNEL
-            return if (cellularDownloadedBytes > 0L && wifiDownloadedBytes == 0L) {
-                SINGLE_STREAM_CELLULAR
-            } else {
-                SINGLE_STREAM_WIFI
+            if (cellularDownloadedBytes > 0L && wifiDownloadedBytes == 0L) {
+                return SINGLE_STREAM_CELLULAR
             }
+            if (!isWifiAvailable && wifiDownloadedBytes == 0L) {
+                return SINGLE_STREAM_CELLULAR
+            }
+            return SINGLE_STREAM_WIFI
         }
     }
 }
@@ -95,12 +98,17 @@ data class DownloadChunk(
         this.downloadedBytes = downloadedBytes
     }
 
-    val totalBytes: Long get() = (endByte - startByte) + 1
+    val totalBytes: Long get() = if (endByte >= startByte) (endByte - startByte) + 1 else 0L
 
     /**
      * Atomically guards and executes valid state transitions for this chunk.
      */
+    @Synchronized
     fun transitionTo(newStatus: ChunkStatus, network: NetworkInterfaceType? = null): Boolean {
+        if (status == newStatus && status == ChunkStatus.DOWNLOADING) {
+            // Prevent two workers from simultaneously claiming the same chunk into DOWNLOADING
+            return false
+        }
         if (!status.canTransitionTo(newStatus)) {
             return false
         }
@@ -206,14 +214,14 @@ object DownloadStateValidator {
     fun isValidTransition(from: DownloadState, to: DownloadState): Boolean {
         if (from::class == to::class) return true
         return when (from) {
-            is DownloadState.Idle -> to is DownloadState.Probing || to is DownloadState.Downloading || to is DownloadState.Paused || to is DownloadState.Failed || to is DownloadState.ThreatDetected
+            is DownloadState.Idle -> to is DownloadState.Probing || to is DownloadState.Paused || to is DownloadState.Failed || to is DownloadState.ThreatDetected
             is DownloadState.Probing -> to is DownloadState.Downloading || to is DownloadState.ThreatDetected || to is DownloadState.Failed || to is DownloadState.Paused || to is DownloadState.Idle
             is DownloadState.Downloading -> to is DownloadState.Completed || to is DownloadState.Paused || to is DownloadState.Failed || to is DownloadState.AutoRecovering || to is DownloadState.ThreatDetected || to is DownloadState.Idle
             is DownloadState.AutoRecovering -> to is DownloadState.Downloading || to is DownloadState.Paused || to is DownloadState.Failed || to is DownloadState.ThreatDetected || to is DownloadState.Idle
             is DownloadState.Paused -> to is DownloadState.Probing || to is DownloadState.Downloading || to is DownloadState.Idle || to is DownloadState.Failed || to is DownloadState.ThreatDetected
-            is DownloadState.Completed -> to is DownloadState.Idle || to is DownloadState.Probing || to is DownloadState.Downloading
-            is DownloadState.Failed -> to is DownloadState.Idle || to is DownloadState.Probing || to is DownloadState.Downloading
-            is DownloadState.ThreatDetected -> to is DownloadState.Idle || to is DownloadState.Probing || to is DownloadState.Downloading
+            is DownloadState.Completed -> to is DownloadState.Idle || to is DownloadState.Probing
+            is DownloadState.Failed -> to is DownloadState.Idle || to is DownloadState.Probing
+            is DownloadState.ThreatDetected -> to is DownloadState.Idle || to is DownloadState.Probing
         }
     }
 }
@@ -223,28 +231,26 @@ object DownloadStateValidator {
  * Adapts to KB/s for speeds below 1.0 MB/s, and defaults to 0.0 MB/s when idle.
  */
 fun formatSpeed(speedMBps: Double): String {
-    return when {
-        speedMBps <= 0.0 -> "0.0 MB/s"
-        speedMBps < 1.0 -> {
-            val kbps = speedMBps * 1024.0
-            String.format(java.util.Locale.US, "%.0f KB/s", kbps)
-        }
-        else -> String.format(java.util.Locale.US, "%.1f MB/s", speedMBps)
+    if (!speedMBps.isFinite() || speedMBps <= 0.0) return "0.0 MB/s"
+    if (speedMBps < 1.0) {
+        val kbps = Math.round(speedMBps * 1024.0)
+        if (kbps >= 1024L) return "1.0 MB/s"
+        return "$kbps KB/s"
     }
+    return String.format(java.util.Locale.US, "%.1f MB/s", speedMBps)
 }
 
 /**
  * Returns a pair of (numericValueString, unitString) for speedometer hero displays.
  */
 fun formatSpeedComponents(speedMBps: Float): Pair<String, String> {
-    return when {
-        speedMBps <= 0f -> Pair("0.0", "MB/s")
-        speedMBps < 1f -> {
-            val kbps = speedMBps * 1024f
-            Pair(String.format(java.util.Locale.US, "%.0f", kbps), "KB/s")
-        }
-        else -> Pair(String.format(java.util.Locale.US, "%.1f", speedMBps), "MB/s")
+    if (!speedMBps.isFinite() || speedMBps <= 0f) return Pair("0.0", "MB/s")
+    if (speedMBps < 1f) {
+        val kbps = Math.round(speedMBps * 1024f)
+        if (kbps >= 1024) return Pair("1.0", "MB/s")
+        return Pair("$kbps", "KB/s")
     }
+    return Pair(String.format(java.util.Locale.US, "%.1f", speedMBps), "MB/s")
 }
 
 /**

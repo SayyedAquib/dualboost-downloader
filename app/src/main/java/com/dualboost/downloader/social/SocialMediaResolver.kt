@@ -1,15 +1,25 @@
 package com.dualboost.downloader.social
 
 import android.util.Log
+import com.dualboost.downloader.data.DownloadHistoryItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * High-performance, zero-bloat resolver for social media links.
@@ -56,10 +66,10 @@ open class SocialMediaResolver(
                 .build()
         }
 
-        private val OG_VIDEO_PATTERN_1 = Pattern.compile("<meta\\s+(?:property|name)=[\"']og:video[\"']\\s+content=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
-        private val OG_VIDEO_PATTERN_2 = Pattern.compile("<meta\\s+content=[\"']([^\"']+)[\"']\\s+(?:property|name)=[\"']og:video[\"']", Pattern.CASE_INSENSITIVE)
-        private val OG_TITLE_PATTERN = Pattern.compile("<meta\\s+(?:property|name)=[\"']og:title[\"']\\s+content=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
-        private val OG_IMAGE_PATTERN = Pattern.compile("<meta\\s+(?:property|name)=[\"']og:image[\"']\\s+content=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
+        private val OG_VIDEO_PATTERN_1 = Pattern.compile("<meta\\s+[^>]*?(?:property|name)=[\"']og:video(?::secure_url)?[\"'][^>]*?content=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
+        private val OG_VIDEO_PATTERN_2 = Pattern.compile("<meta\\s+[^>]*?content=[\"']([^\"']+)[\"'][^>]*?(?:property|name)=[\"']og:video(?::secure_url)?[\"']", Pattern.CASE_INSENSITIVE)
+        private val OG_TITLE_PATTERN = Pattern.compile("<meta\\s+[^>]*?(?:property|name)=[\"']og:title[\"'][^>]*?content=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE)
+        private const val MAX_DYNAMIC_YOUTUBE_INSTANCES = 6
 
         fun extractYouTubeVideoId(url: String): String? {
             for (pattern in YOUTUBE_ID_PATTERNS) {
@@ -72,6 +82,21 @@ open class SocialMediaResolver(
         }
     }
 
+    private suspend fun executeCancellable(request: Request): Response {
+        val call = client.newCall(request)
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) cont.resume(response) else response.close()
+                }
+            })
+        }
+    }
+
     /**
      * Resolves a social media share URL into a direct CDN media asset.
      */
@@ -80,7 +105,7 @@ open class SocialMediaResolver(
         quality: MediaQuality = MediaQuality.MAX
     ): Result<SocialMediaAsset> = withContext(Dispatchers.IO) {
         val platform = SocialMediaDetector.detectPlatform(url)
-            ?: return@withContext Result.failure(IllegalArgumentException("Unsupported or non-social media URL: $url"))
+            ?: return@withContext Result.failure(IllegalArgumentException("Unsupported or non-social media URL"))
 
         val cleanedUrl = SocialMediaDetector.cleanUrl(url)
 
@@ -95,11 +120,14 @@ open class SocialMediaResolver(
 
         // 2. Try generic resolver instances (Cobalt, etc.) with failover
         for (instanceUrl in instances) {
+            if (!currentCoroutineContext().isActive) throw CancellationException("Resolve cancelled")
             try {
                 val asset = queryResolverInstance(instanceUrl, cleanedUrl, platform, quality)
                 if (asset != null) {
                     return@withContext Result.success(asset)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Resolver instance $instanceUrl failed: ${e.message}")
             }
@@ -124,15 +152,18 @@ open class SocialMediaResolver(
         quality: MediaQuality
     ): Result<SocialMediaAsset> = withContext(Dispatchers.IO) {
         val videoId = extractYouTubeVideoId(cleanedUrl)
-            ?: return@withContext Result.failure(IllegalArgumentException("Could not extract YouTube video ID from $cleanedUrl"))
+            ?: return@withContext Result.failure(IllegalArgumentException("Could not extract YouTube video ID"))
 
         // Try configured candidate instances
         for (instanceUrl in youtubeInstances) {
+            if (!currentCoroutineContext().isActive) throw CancellationException("Resolve cancelled")
             try {
                 val asset = queryInvidiousInstance(instanceUrl, videoId, cleanedUrl, quality)
                 if (asset != null) {
                     return@withContext Result.success(asset)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "YouTube instance $instanceUrl failed for video $videoId: ${e.message}")
             }
@@ -142,12 +173,15 @@ open class SocialMediaResolver(
         if (youtubeInstances == DEFAULT_YOUTUBE_INSTANCES) {
             val dynamicInstances = fetchHealthyYouTubeInstances()
             for (instanceUrl in dynamicInstances) {
+                if (!currentCoroutineContext().isActive) throw CancellationException("Resolve cancelled")
                 if (youtubeInstances.contains(instanceUrl)) continue
                 try {
                     val asset = queryInvidiousInstance(instanceUrl, videoId, cleanedUrl, quality)
                     if (asset != null) {
                         return@withContext Result.success(asset)
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Dynamic YouTube instance $instanceUrl failed for video $videoId: ${e.message}")
                 }
@@ -157,7 +191,7 @@ open class SocialMediaResolver(
         Result.failure(IOException("Failed to resolve YouTube media stream from available instances"))
     }
 
-    private fun queryInvidiousInstance(
+    private suspend fun queryInvidiousInstance(
         instanceUrl: String,
         videoId: String,
         originalUrl: String,
@@ -173,7 +207,7 @@ open class SocialMediaResolver(
             .get()
             .build()
 
-        client.newCall(request).execute().use { response ->
+        executeCancellable(request).use { response ->
             if (!response.isSuccessful) {
                 Log.w(TAG, "Invidious instance $instanceUrl returned HTTP ${response.code}")
                 return null
@@ -219,38 +253,47 @@ open class SocialMediaResolver(
             thumbMatch.group(1)?.let { thumbnailUrl = unescapeJson(it) }
         }
 
-        // Parse format blocks
-        val formats = parseInvidiousFormats(json)
+        // Parse format blocks (muxed formatStreams first so video downloads include audio!)
+        val muxedFormats = parseInvidiousFormatArray(json, "formatStreams")
+        val adaptiveFormats = parseInvidiousFormatArray(json, "adaptiveFormats")
+        val formats = muxedFormats + adaptiveFormats
         if (formats.isEmpty()) return null
 
         val isAudioOnly = quality == MediaQuality.AUDIO_ONLY
-        val safeTitle = title.replace(Regex("[\\\\/*?:\"<>|]"), "_").trim()
+        val safeTitle = title
+            .replace(Regex("[\\u0000-\\u001F\\u007F\\\\/*?:\"<>|]"), "_")
+            .trim()
+            .trimStart('.')
+            .take(180)
+            .ifBlank { "youtube_$videoId" }
 
+        val videoPool = if (muxedFormats.any { it.type.startsWith("video/") }) muxedFormats else adaptiveFormats
         val chosenStream = if (isAudioOnly) {
             val audioCandidates = formats.filter { it.type.startsWith("audio/mp4") || it.type.contains("mp4a") }
                 .ifEmpty { formats.filter { it.type.startsWith("audio/") } }
             audioCandidates.maxByOrNull { it.bitrate } ?: formats.firstOrNull { it.type.startsWith("audio/") }
         } else if (quality == MediaQuality.HD_720) {
-            formats.firstOrNull { it.qualityLabel == "720p" && it.type.contains("mp4") }
-                ?: formats.firstOrNull { it.qualityLabel == "720p" }
-                ?: formats.filter { it.type.startsWith("video/") && it.type.contains("mp4") }
+            videoPool.firstOrNull { it.qualityLabel == "720p" && it.type.contains("mp4") }
+                ?: videoPool.firstOrNull { it.qualityLabel == "720p" }
+                ?: videoPool.filter { it.type.startsWith("video/") && it.type.contains("mp4") }
                     .maxByOrNull { parseResolutionHeight(it.qualityLabel) }
-                ?: formats.firstOrNull { it.type.startsWith("video/") }
+                ?: videoPool.firstOrNull { it.type.startsWith("video/") }
         } else {
-            // MAX quality
-            formats.filter { it.type.startsWith("video/") && it.type.contains("mp4") }
+            // MAX quality (prefer muxed video+audio streams; fallback to adaptive if muxed absent)
+            videoPool.filter { it.type.startsWith("video/") && it.type.contains("mp4") }
                 .maxByOrNull { parseResolutionHeight(it.qualityLabel) }
-                ?: formats.filter { it.type.startsWith("video/") }
+                ?: videoPool.filter { it.type.startsWith("video/") }
                     .maxByOrNull { parseResolutionHeight(it.qualityLabel) }
         }
 
         if (chosenStream == null || chosenStream.url.isBlank()) return null
 
         val streamUrl = chosenStream.url
+        val sanitizedContainer = chosenStream.container.replace(Regex("[^a-zA-Z0-9]"), "").lowercase()
         val ext = if (isAudioOnly) {
-            if (chosenStream.type.contains("mp4") || chosenStream.container == "m4a") "m4a" else "webm"
+            if (chosenStream.type.contains("mp4") || sanitizedContainer == "m4a") "m4a" else "webm"
         } else {
-            if (chosenStream.container.isNotBlank()) chosenStream.container else "mp4"
+            if (sanitizedContainer.isNotBlank()) sanitizedContainer else "mp4"
         }
 
         val qualitySuffix = if (!isAudioOnly && chosenStream.qualityLabel.isNotBlank()) {
@@ -272,23 +315,37 @@ open class SocialMediaResolver(
     }
 
     private fun extractArrayContent(json: String, key: String): String? {
-        val idx = json.indexOf("\"$key\"")
-        if (idx == -1) return null
-
-        val bracketStart = json.indexOf('[', idx)
-        if (bracketStart == -1) return null
+        val keyRegex = Regex("\"${Regex.escape(key)}\"\\s*:\\s*\\[")
+        val match = keyRegex.find(json) ?: return null
+        val bracketStart = match.range.last
 
         var depth = 0
+        var inString = false
+        var escapeNext = false
         var bracketEnd = -1
         for (i in bracketStart until json.length) {
             val c = json[i]
-            if (c == '[') {
-                depth++
-            } else if (c == ']') {
-                depth--
-                if (depth == 0) {
-                    bracketEnd = i
-                    break
+            if (escapeNext) {
+                escapeNext = false
+                continue
+            }
+            if (c == '\\' && inString) {
+                escapeNext = true
+                continue
+            }
+            if (c == '"') {
+                inString = !inString
+                continue
+            }
+            if (!inString) {
+                if (c == '[') {
+                    depth++
+                } else if (c == ']') {
+                    depth--
+                    if (depth == 0) {
+                        bracketEnd = i
+                        break
+                    }
                 }
             }
         }
@@ -299,16 +356,33 @@ open class SocialMediaResolver(
     }
 
     internal fun parseInvidiousFormats(json: String): List<InvidiousFormat> {
+        return parseInvidiousFormatArray(json, "formatStreams") +
+            parseInvidiousFormatArray(json, "adaptiveFormats")
+    }
+
+    private fun parseInvidiousFormatArray(json: String, key: String): List<InvidiousFormat> {
         val result = mutableListOf<InvidiousFormat>()
-        val arrayKeys = listOf("adaptiveFormats", "formatStreams")
+        val arrayContent = extractArrayContent(json, key) ?: return result
 
-        for (key in arrayKeys) {
-            val arrayContent = extractArrayContent(json, key) ?: continue
-
-            var depth = 0
-            var objStart = -1
-            for (i in arrayContent.indices) {
-                val c = arrayContent[i]
+        var depth = 0
+        var inString = false
+        var escapeNext = false
+        var objStart = -1
+        for (i in arrayContent.indices) {
+            val c = arrayContent[i]
+            if (escapeNext) {
+                escapeNext = false
+                continue
+            }
+            if (c == '\\' && inString) {
+                escapeNext = true
+                continue
+            }
+            if (c == '"') {
+                inString = !inString
+                continue
+            }
+            if (!inString) {
                 if (c == '{') {
                     if (depth == 0) objStart = i
                     depth++
@@ -324,7 +398,7 @@ open class SocialMediaResolver(
                             url = unescapeJson(urlM.group(1) ?: "")
                         }
 
-                        if (!url.isNullOrBlank()) {
+                        if (!url.isNullOrBlank() && (url.startsWith("https://", true) || url.startsWith("http://", true))) {
                             var type = ""
                             val typeM = Pattern.compile("\"type\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])+)\"").matcher(obj)
                             if (typeM.find()) {
@@ -363,7 +437,7 @@ open class SocialMediaResolver(
         return if (m.find()) m.group(1)?.toIntOrNull() ?: 0 else 0
     }
 
-    private fun fetchHealthyYouTubeInstances(): List<String> {
+    private suspend fun fetchHealthyYouTubeInstances(): List<String> {
         val req = Request.Builder()
             .url("https://api.invidious.io/instances.json?sort_by=health")
             .addHeader("User-Agent", BROWSER_USER_AGENT)
@@ -371,11 +445,13 @@ open class SocialMediaResolver(
             .build()
 
         return try {
-            client.newCall(req).execute().use { response ->
+            executeCancellable(req).use { response ->
                 if (!response.isSuccessful) return emptyList()
                 val body = response.body?.string() ?: return emptyList()
                 parseInvidiousDirectory(body)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -383,24 +459,18 @@ open class SocialMediaResolver(
 
     internal fun parseInvidiousDirectory(json: String): List<String> {
         val instances = mutableListOf<String>()
-        var cur = 0
-        while (cur < json.length) {
-            val idx = json.indexOf("\"uri\":", cur)
-            if (idx == -1) break
-            val quoteStart = json.indexOf('"', idx + 6)
-            if (quoteStart == -1) break
-            val quoteEnd = json.indexOf('"', quoteStart + 1)
-            if (quoteEnd == -1) break
-            val uri = json.substring(quoteStart + 1, quoteEnd)
+        val uriRegex = Regex("\"uri\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])+)\"")
+        for (match in uriRegex.findAll(json)) {
+            val uri = unescapeJson(match.groupValues[1])
             if (uri.startsWith("https://")) {
-                instances.add(unescapeJson(uri))
+                instances.add(uri)
+                if (instances.size >= MAX_DYNAMIC_YOUTUBE_INSTANCES) break
             }
-            cur = quoteEnd + 1
         }
         return instances
     }
 
-    private fun queryResolverInstance(
+    private suspend fun queryResolverInstance(
         instanceUrl: String,
         targetUrl: String,
         platform: SocialPlatform,
@@ -430,7 +500,7 @@ open class SocialMediaResolver(
             .post(body)
             .build()
 
-        client.newCall(request).execute().use { response ->
+        executeCancellable(request).use { response ->
             if (!response.isSuccessful) {
                 Log.w(TAG, "Instance returned HTTP ${response.code}")
                 return null
@@ -451,27 +521,33 @@ open class SocialMediaResolver(
         platform: SocialPlatform,
         isAudioOnly: Boolean
     ): SocialMediaAsset? {
-        if (json.contains("\"status\":\"error\"") || json.contains("\"status\": \"error\"")) {
+        val status = Regex("\"status\"\\s*:\\s*\"([^\"]+)\"").find(json)?.groupValues?.getOrNull(1)?.lowercase()
+        if (status == "error" || status == "local-processing") {
             return null
         }
 
         var streamUrl: String? = null
-        val urlMatch = Pattern.compile("\"url\"\\s*:\\s*\"([^\"]+)\"").matcher(json)
+        val urlMatch = Pattern.compile("\"url\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])+)\"").matcher(json)
         if (urlMatch.find()) {
             streamUrl = urlMatch.group(1)?.let { unescapeJson(it) }
         }
 
         if (streamUrl == null) {
-            val pickerMatch = Pattern.compile("\"picker\"\\s*:\\s*\\[\\s*\\{[^}]*\"url\"\\s*:\\s*\"([^\"]+)\"").matcher(json)
-            if (pickerMatch.find()) {
-                streamUrl = pickerMatch.group(1)?.let { unescapeJson(it) }
+            val pickerContent = extractArrayContent(json, "picker")
+            if (pickerContent != null) {
+                val pickerUrlMatch = Pattern.compile("\"url\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])+)\"").matcher(pickerContent)
+                if (pickerUrlMatch.find()) {
+                    streamUrl = pickerUrlMatch.group(1)?.let { unescapeJson(it) }
+                }
             }
         }
 
-        if (streamUrl.isNullOrBlank()) return null
+        if (streamUrl.isNullOrBlank() || (!streamUrl.startsWith("https://", true) && !streamUrl.startsWith("http://", true))) {
+            return null
+        }
 
         var filename: String? = null
-        val filenameMatch = Pattern.compile("\"filename\"\\s*:\\s*\"([^\"]+)\"").matcher(json)
+        val filenameMatch = Pattern.compile("\"filename\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])+)\"").matcher(json)
         if (filenameMatch.find()) {
             filename = filenameMatch.group(1)?.let { unescapeJson(it) }
         }
@@ -550,28 +626,22 @@ open class SocialMediaResolver(
         }
     }
 
-    private fun escapeJson(s: String): String {
-        return s.replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
-            .replace("\t", "\\t")
-    }
+    private fun escapeJson(s: String): String = DownloadHistoryItem.escape(s)
 
-    private fun unescapeJson(s: String): String {
-        return s.replace("\\\"", "\"")
-            .replace("\\\\", "\\")
-            .replace("\\/", "/")
-            .replace("\\n", "\n")
-            .replace("\\r", "\r")
-            .replace("\\t", "\t")
-    }
+    private fun unescapeJson(s: String): String = DownloadHistoryItem.unescape(s)
 
     private fun unescapeHtml(s: String): String {
         return s.replace("&amp;", "&")
+            .replace("&#x26;", "&", ignoreCase = true)
+            .replace("&#038;", "&")
+            .replace("&#38;", "&")
+            .replace("&#x2F;", "/", ignoreCase = true)
+            .replace("&#47;", "/")
+            .replace("&apos;", "'")
+            .replace("&#39;", "'")
+            .replace("&#x27;", "'", ignoreCase = true)
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
-            .replace("&#39;", "'")
     }
 }

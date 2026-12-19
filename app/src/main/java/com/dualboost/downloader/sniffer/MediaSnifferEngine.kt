@@ -41,18 +41,29 @@ class MediaSnifferEngine {
         mimeType: String? = null
     ): SniffOutcome {
         val trimmedUrl = url.trim()
+        if (!trimmedUrl.startsWith("https://", ignoreCase = true) && !trimmedUrl.startsWith("http://", ignoreCase = true)) {
+            return SniffOutcome.Ignored(SniffIgnoreReason.UNSUPPORTED_FORMAT)
+        }
         if (isAdwareOrTracking(trimmedUrl)) return SniffOutcome.Ignored(SniffIgnoreReason.AD_OR_TRACKER)
-        if (isStaticAsset(trimmedUrl)) return SniffOutcome.Ignored(SniffIgnoreReason.STATIC_ASSET)
 
-        val ext = extractExtension(trimmedUrl, headers, mimeType)
+        val effectiveMimeHeader = mimeType?.takeIf { it.isNotBlank() }
+            ?: findHeaderIgnoreCase(headers, "Content-Type")
+        val hasMediaMimeHeader = effectiveMimeHeader?.lowercase()?.let {
+            it.startsWith("video/") || it.startsWith("audio/") ||
+                it.contains("mpegurl")
+        } == true
+        if (!hasMediaMimeHeader && isStaticAsset(trimmedUrl)) {
+            return SniffOutcome.Ignored(SniffIgnoreReason.STATIC_ASSET)
+        }
+
+        val ext = extractExtension(trimmedUrl, headers, effectiveMimeHeader)
             ?: return SniffOutcome.Ignored(SniffIgnoreReason.UNSUPPORTED_FORMAT)
         val fileName = extractFileName(trimmedUrl, headers, ext)
-        val contentLength = headers["Content-Length"]?.toLongOrNull()
-            ?: headers["content-length"]?.toLongOrNull()
+        val contentLength = findHeaderIgnoreCase(headers, "Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
 
         synchronized(lock) {
             val current = _detectedMedia.value
-            if (current.any { it.url == trimmedUrl || (it.fileName == fileName && it.extension == ext) }) {
+            if (current.any { it.url == trimmedUrl }) {
                 return SniffOutcome.Ignored(SniffIgnoreReason.DUPLICATE)
             }
 
@@ -60,10 +71,13 @@ class MediaSnifferEngine {
                 url = trimmedUrl,
                 fileName = fileName,
                 extension = ext,
-                mimeType = mimeType,
+                mimeType = effectiveMimeHeader,
                 contentLength = contentLength
             )
-            _detectedMedia.value = current + item
+            val updated = (current + item).let { list ->
+                if (list.size > MAX_DETECTED_ITEMS) list.takeLast(MAX_DETECTED_ITEMS) else list
+            }
+            _detectedMedia.value = updated
             return SniffOutcome.Detected(item)
         }
     }
@@ -93,6 +107,10 @@ class MediaSnifferEngine {
         return STATIC_ASSET_EXTENSIONS.contains(ext)
     }
 
+    private fun findHeaderIgnoreCase(headers: Map<String, String>, name: String): String? {
+        return headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+    }
+
     private fun extractExtension(url: String, headers: Map<String, String>, mimeType: String?): String? {
         // 1. Check URL path extension
         val cleanPath = url.substringBefore('?').substringBefore('#').lowercase()
@@ -102,11 +120,10 @@ class MediaSnifferEngine {
         }
 
         // 2. Check Content-Disposition header
-        val disposition = headers["Content-Disposition"] ?: headers["content-disposition"]
+        val disposition = findHeaderIgnoreCase(headers, "Content-Disposition")
         if (disposition != null) {
-            val fileNameMatch = FILENAME_REGEX.find(disposition)
-            if (fileNameMatch != null) {
-                val name = fileNameMatch.groupValues[1]
+            val name = extractDispositionFilename(disposition)
+            if (name != null) {
                 val dispExt = name.substringAfterLast('.', "").lowercase()
                 if (dispExt in SUPPORTED_EXTENSIONS) {
                     return dispExt
@@ -115,14 +132,19 @@ class MediaSnifferEngine {
         }
 
         // 3. Check Content-Type / MIME type
-        val effectiveMime = mimeType ?: headers["Content-Type"] ?: headers["content-type"]
+        val effectiveMime = mimeType?.takeIf { it.isNotBlank() } ?: findHeaderIgnoreCase(headers, "Content-Type")
         if (effectiveMime != null) {
             val lowerMime = effectiveMime.lowercase()
             return when {
                 lowerMime.contains("video/mp4") -> "mp4"
                 lowerMime.contains("video/webm") -> "webm"
                 lowerMime.contains("video/x-matroska") || lowerMime.contains("video/mkv") -> "mkv"
+                lowerMime.contains("video/quicktime") -> "mov"
+                lowerMime.contains("video/x-msvideo") -> "avi"
                 lowerMime.contains("application/x-mpegurl") || lowerMime.contains("application/vnd.apple.mpegurl") -> "m3u8"
+                lowerMime.contains("audio/mp4") || lowerMime.contains("audio/aac") -> "m4a"
+                lowerMime.contains("audio/flac") -> "flac"
+                lowerMime.contains("audio/wav") || lowerMime.contains("audio/x-wav") -> "wav"
                 lowerMime.startsWith("video/") -> "mp4"
                 lowerMime.startsWith("audio/") -> "mp3"
                 else -> null
@@ -132,28 +154,31 @@ class MediaSnifferEngine {
         return null
     }
 
+    private fun extractDispositionFilename(disposition: String): String? {
+        val extMatch = Regex("filename\\*\\s*=\\s*([^']+)''([^;\\s]+)", RegexOption.IGNORE_CASE).find(disposition)
+        if (extMatch != null) {
+            return sanitizeTitle(extMatch.groupValues[2].trim().removeSurrounding("\""))
+        }
+        val match = FILENAME_REGEX.find(disposition)
+        val rawName = match?.groupValues?.getOrNull(1)?.trim()
+        return if (!rawName.isNullOrBlank()) sanitizeTitle(rawName) else null
+    }
+
     private fun extractFileName(url: String, headers: Map<String, String>, extension: String): String {
         // 1. Check Content-Disposition header
-        val disposition = headers["Content-Disposition"] ?: headers["content-disposition"]
+        val disposition = findHeaderIgnoreCase(headers, "Content-Disposition")
         if (disposition != null) {
-            val match = FILENAME_REGEX.find(disposition)
-            if (match != null) {
-                val rawName = match.groupValues[1].trim()
-                if (rawName.isNotBlank()) {
-                    return sanitizeTitle(rawName)
-                }
-            }
+            extractDispositionFilename(disposition)?.takeIf { it.isNotBlank() }?.let { return it }
         }
 
         // 2. Extract from URL path
         val cleanPath = url.substringBefore('?').substringBefore('#')
         val rawBasename = cleanPath.substringAfterLast('/')
         if (rawBasename.isNotBlank()) {
-            val decoded = decodeUrl(rawBasename)
-            if (decoded.contains('.')) {
-                return decoded
+            val decoded = sanitizeTitle(rawBasename)
+            if (decoded.isNotBlank()) {
+                return if (decoded.contains('.')) decoded else "$decoded.$extension"
             }
-            return "$decoded.$extension"
         }
 
         return "media_${System.currentTimeMillis()}.$extension"
@@ -161,17 +186,24 @@ class MediaSnifferEngine {
 
     private fun decodeUrl(s: String): String {
         return try {
-            URLDecoder.decode(s, StandardCharsets.UTF_8.name())
+            // Preserve literal '+' signs (URLDecoder converts '+' to space)
+            URLDecoder.decode(s.replace("+", "%2B"), StandardCharsets.UTF_8.name())
         } catch (_: Exception) {
             s
         }
     }
 
     private fun sanitizeTitle(name: String): String {
-        return decodeUrl(name.replace("\"", "").replace("'", ""))
+        val decoded = decodeUrl(name.replace("\"", "").replace("'", ""))
+        val base = decoded.substringAfterLast('/').substringAfterLast('\\')
+            .replace("..", "_")
+            .trim()
+        return base.ifBlank { "media_${System.currentTimeMillis()}" }
     }
 
     companion object {
+        private const val MAX_DETECTED_ITEMS = 200
+
         val SUPPORTED_EXTENSIONS = setOf(
             "mp4", "mkv", "webm", "mov", "avi", "ts", "m4v", "flv", "3gp", "wmv", "m3u8",
             "mp3", "aac", "wav", "m4a", "flac"
@@ -184,10 +216,10 @@ class MediaSnifferEngine {
 
         val EXCLUDED_AD_KEYWORDS = setOf(
             "googleads", "doubleclick", "adservice", "popads", "adsterra",
-            "propellerads", "1xbet", "betting", "bet365", "adclick", "banner",
-            "facebook.com/tr", "google-analytics", "telemetry"
+            "propellerads", "1xbet", "bet365", "/adclick", "facebook.com/tr",
+            "google-analytics"
         )
 
-        private val FILENAME_REGEX = """filename[*]?=(?:UTF-8'')?["']?([^"';]+)["']?""".toRegex(RegexOption.IGNORE_CASE)
+        private val FILENAME_REGEX = """filename\s*=\s*"?([^";]+)"?""".toRegex(RegexOption.IGNORE_CASE)
     }
 }

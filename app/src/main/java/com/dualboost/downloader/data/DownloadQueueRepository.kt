@@ -75,10 +75,20 @@ class DownloadQueueRepository(
     suspend fun enqueueSync(item: QueueItem) {
         writeMutex.withLock {
             val current = _queueItems.value.toMutableList()
-            // Avoid exact duplicate URLs in queued state
-            val existingIndex = current.indexOfFirst { it.url == item.url && it.status == QueueItemStatus.QUEUED }
+            // Avoid duplicate URLs that are already QUEUED, DOWNLOADING, or PAUSED
+            val existingIndex = current.indexOfFirst {
+                it.url == item.url && (
+                    it.status == QueueItemStatus.QUEUED ||
+                        it.status == QueueItemStatus.DOWNLOADING ||
+                        it.status == QueueItemStatus.PAUSED
+                    )
+            }
             if (existingIndex != -1) {
-                current[existingIndex] = item
+                val existing = current[existingIndex]
+                if (existing.status == QueueItemStatus.QUEUED) {
+                    current[existingIndex] = item.copy(id = existing.id)
+                }
+                // If actively DOWNLOADING or PAUSED, keep existing item untouched
             } else {
                 current.add(item)
             }
@@ -117,6 +127,8 @@ class DownloadQueueRepository(
         }
     }
 
+    private val lastPersistedProgress = mutableMapOf<String, Float>()
+
     suspend fun updateProgressSync(id: String, downloadedBytes: Long, totalBytes: Long) {
         writeMutex.withLock {
             val current = _queueItems.value.toMutableList()
@@ -130,7 +142,11 @@ class DownloadQueueRepository(
                     progressPercentage = pct
                 )
                 _queueItems.value = current
-                // Save progress periodically or keep in-memory
+                val lastPct = lastPersistedProgress[id] ?: -1f
+                if (pct >= 1f || kotlin.math.abs(pct - lastPct) >= 0.05f || (totalBytes > 0 && downloadedBytes == totalBytes)) {
+                    lastPersistedProgress[id] = pct
+                    saveToDiskLocked(current)
+                }
             }
         }
     }
@@ -214,16 +230,14 @@ class DownloadQueueRepository(
                 parentDir.mkdirs()
             }
 
-            // Atomic file write using POSIX rename
-            val tempFile = File(parentDir, "${queueFile.name}.tmp")
+            // Atomic file write using POSIX rename with unique temp file (never delete target before write completes)
+            val tempFile = File(parentDir, "${queueFile.name}.${System.nanoTime()}.tmp")
             tempFile.writeText(jsonText)
-            val renamed = tempFile.renameTo(queueFile)
-            if (!renamed) {
-                if (queueFile.exists()) queueFile.delete()
-                val retry = tempFile.renameTo(queueFile)
-                if (!retry) {
+            if (!tempFile.renameTo(queueFile)) {
+                try {
                     tempFile.copyTo(queueFile, overwrite = true)
-                    tempFile.delete()
+                } finally {
+                    runCatching { tempFile.delete() }
                 }
             }
         } catch (e: Exception) {

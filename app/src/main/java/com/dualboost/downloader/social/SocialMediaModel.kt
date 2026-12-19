@@ -22,7 +22,7 @@ enum class SocialPlatform(
 enum class MediaQuality(val label: String, val apiValue: String) {
     MAX("Highest Quality (4K / 1080p)", "max"),
     HD_720("Standard HD (720p)", "720"),
-    AUDIO_ONLY("Audio Only (MP3)", "audio")
+    AUDIO_ONLY("Audio Only (M4A / MP3)", "audio")
 }
 
 data class SocialMediaAsset(
@@ -48,7 +48,8 @@ sealed class SocialIntakeState {
         val url: String,
         val message: String,
         val platform: SocialPlatform? = null,
-        val attemptedQuality: MediaQuality = MediaQuality.MAX
+        val attemptedQuality: MediaQuality = MediaQuality.MAX,
+        val wasEnqueue: Boolean = false
     ) : SocialIntakeState()
 
     fun canTransitionTo(next: SocialIntakeState): Boolean {

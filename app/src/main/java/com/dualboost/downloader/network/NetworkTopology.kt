@@ -79,11 +79,18 @@ enum class NetworkTopology(
         isDualChannelAvailable = false
     ),
 
-    /** System VPN is active; traffic securely multiplexes through the VPN tunnel. */
+    /** System VPN is active over both radios; traffic securely multiplexes through the VPN tunnel. */
     VPN_TUNNEL(
         id = "vpn_tunnel",
         displayName = "VPN Encrypted Multiplexing",
         isDualChannelAvailable = true
+    ),
+
+    /** System VPN is active over only a single physical radio. */
+    VPN_SINGLE_CHANNEL(
+        id = "vpn_single_channel",
+        displayName = "VPN Active (Single Interface)",
+        isDualChannelAvailable = false
     ),
 
     /** Wi-Fi is active, but the carrier modem is in deep standby sleep. */
@@ -93,7 +100,7 @@ enum class NetworkTopology(
         isDualChannelAvailable = false
     );
 
-    val showsVpnBanner: Boolean get() = this == VPN_TUNNEL
+    val showsVpnBanner: Boolean get() = this == VPN_TUNNEL || this == VPN_SINGLE_CHANNEL
     val showsRoamingBanner: Boolean get() = this == ROAMING_SAFEGUARD
 
     companion object {
@@ -104,17 +111,16 @@ enum class NetworkTopology(
             isVpnActive: Boolean,
             isModemStandbyDetected: Boolean
         ): NetworkTopology {
-            if (isVpnActive) return VPN_TUNNEL
-            if (isWifiAvailable && isCellularAvailable) {
-                return if (isRoamingActive) ROAMING_SAFEGUARD else DUAL_CHANNEL
+            if (!isWifiAvailable && !isCellularAvailable) return DISCONNECTED
+            if (isRoamingActive) return ROAMING_SAFEGUARD
+            if (isVpnActive) {
+                return if (isWifiAvailable && isCellularAvailable) VPN_TUNNEL else VPN_SINGLE_CHANNEL
             }
+            if (isWifiAvailable && isCellularAvailable) return DUAL_CHANNEL
             if (isWifiAvailable) {
                 return if (isModemStandbyDetected) MODEM_STANDBY else WIFI_ONLY
             }
-            if (isCellularAvailable) {
-                return if (isRoamingActive) ROAMING_SAFEGUARD else CELLULAR_ONLY
-            }
-            return DISCONNECTED
+            return CELLULAR_ONLY
         }
     }
 }

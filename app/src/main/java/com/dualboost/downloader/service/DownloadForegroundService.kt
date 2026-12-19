@@ -49,6 +49,8 @@ class DownloadForegroundService : Service() {
     val lockState: StateFlow<ServiceLockState> = _lockState.asStateFlow()
 
     private val notificationThrottler = NotificationThrottler(throttleIntervalMs = 1000L)
+    @Volatile private var awaitingStartTransition: Boolean = false
+    @Volatile private var activeRequestedUrl: String? = null
 
     inner class LocalBinder : Binder() {
         fun getService(): DownloadForegroundService = this@DownloadForegroundService
@@ -78,7 +80,7 @@ class DownloadForegroundService : Service() {
             is ServiceCommand.StartOrResume -> handleStartOrResume(command)
             is ServiceCommand.Pause -> handlePauseCommand()
             is ServiceCommand.Cancel -> handleCancelCommand()
-            is ServiceCommand.Discard -> handleDiscardCommand()
+            is ServiceCommand.Discard -> handleDiscardCommand(command)
             is ServiceCommand.SystemTimeout -> handleTimeoutCommand()
             is ServiceCommand.Unknown -> {
                 Log.w(TAG, "Ignoring unknown service command: ${command.action}")
@@ -92,19 +94,33 @@ class DownloadForegroundService : Service() {
         val targetUrl = command.url ?: (currentState as? DownloadState.Paused)?.url
         if (targetUrl.isNullOrBlank()) {
             Log.w(TAG, "StartOrResume received with empty URL; stopping service cleanly.")
+            // Always satisfy startForeground() contract before stopSelf() in case triggered via getForegroundService()
+            startForegroundNotification("Closing download service...")
             transitionServicePhase(ServiceExecutionPhase.TERMINATING)
             releaseServiceResources()
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
 
+        val targetDir = command.targetDirPath
+            ?.takeIf { it.isNotBlank() }
+            ?.let { java.io.File(it) }
+            ?: downloaderEngine.getDefaultDownloadDir()
+
+        val shouldStart = !currentState.blocksConcurrentStart || activeRequestedUrl != targetUrl
+        if (shouldStart) {
+            awaitingStartTransition = true
+            activeRequestedUrl = targetUrl
+        }
         transitionServicePhase(ServiceExecutionPhase.FOREGROUND_ACTIVE)
         acquireServiceResources()
         startForegroundNotification("Initializing download...")
 
-        if (!currentState.blocksConcurrentStart) {
+        if (shouldStart) {
             downloaderEngine.startDownload(
                 url = targetUrl,
+                targetDir = targetDir,
                 forceSequentialMode = command.forceSequential,
                 allowDangerousBypass = command.allowDangerousBypass,
                 concurrencyConfig = repository.concurrencyConfig.value,
@@ -136,22 +152,41 @@ class DownloadForegroundService : Service() {
         stopSelf()
     }
 
-    private fun handleDiscardCommand() {
+    private fun handleDiscardCommand(command: ServiceCommand.Discard = ServiceCommand.Discard()) {
+        // Satisfy startForeground() contract if triggered via getForegroundService() from paused notification
+        startForegroundNotification("Discarding download...")
         val currentState = downloaderEngine.downloadState.value
-        val fileName = (currentState as? DownloadState.Downloading)?.fileName
+        val fileName = command.fileName
+            ?: (currentState as? DownloadState.Downloading)?.fileName
             ?: (currentState as? DownloadState.Paused)?.fileName
+        val targetDir = command.targetDirPath
+            ?.takeIf { it.isNotBlank() }
+            ?.let { java.io.File(it) }
+            ?: downloaderEngine.getDefaultDownloadDir()
+        awaitingStartTransition = false
+        activeRequestedUrl = null
         transitionServicePhase(ServiceExecutionPhase.TERMINATING)
-        downloaderEngine.discardDownload(fileName = fileName)
+        downloaderEngine.discardDownload(targetDir = targetDir, fileName = fileName)
         releaseServiceResources()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     private fun handleTimeoutCommand() {
+        awaitingStartTransition = false
         transitionServicePhase(ServiceExecutionPhase.PAUSED)
         downloaderEngine.pauseDownload()
         releaseServiceResources()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        val paused = downloaderEngine.downloadState.value as? DownloadState.Paused
+        updateNotification(
+            title = "Download Paused (System Limit)",
+            content = "${paused?.fileName?.ifBlank { "Transfer" } ?: "Transfer"} paused — tap Resume to continue.",
+            progress = ((paused?.progressPercentage ?: 0f) * 100).toInt().coerceIn(0, 100),
+            indeterminate = false,
+            isPaused = true,
+            canControl = true
+        )
+        stopForeground(STOP_FOREGROUND_DETACH)
         stopSelf()
     }
 
@@ -178,7 +213,11 @@ class DownloadForegroundService : Service() {
                 setReferenceCounted(false)
             }
         }
-        wakeLock?.acquire(30 * 60 * 1000L /* 30 minutes max */)
+        try {
+            wakeLock?.acquire(30 * 60 * 1000L /* 30 minutes max */)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to acquire WakeLock: ${e.message}")
+        }
         scheduleWakeLockRenewal()
     }
 
@@ -189,7 +228,9 @@ class DownloadForegroundService : Service() {
                 delay(25 * 60 * 1000L) // Renew 5 minutes before expiry
                 val state = downloaderEngine.downloadState.value
                 if (state.isTransferInProgress) {
-                    wakeLock?.acquire(30 * 60 * 1000L)
+                    try {
+                        wakeLock?.acquire(30 * 60 * 1000L)
+                    } catch (_: Exception) {}
                 }
             }
         }
@@ -257,6 +298,7 @@ class DownloadForegroundService : Service() {
                 val now = System.currentTimeMillis()
                 when (state) {
                     is DownloadState.Downloading -> {
+                        awaitingStartTransition = false
                         if (notificationThrottler.shouldDispatch(now, isTerminalOrLifecycle = false)) {
                             val previewPending = if (state.isPlayable && state.filePath.isNotBlank()) {
                                 createPreviewPendingIntent(state.filePath)
@@ -286,6 +328,7 @@ class DownloadForegroundService : Service() {
                         }
                     }
                     is DownloadState.Probing -> {
+                        awaitingStartTransition = false
                         if (notificationThrottler.shouldDispatch(now, isTerminalOrLifecycle = true)) {
                             updateNotification(
                                 title = "DualBoost Downloader",
@@ -351,6 +394,10 @@ class DownloadForegroundService : Service() {
                         stopSelf()
                     }
                     is DownloadState.Paused -> {
+                        // Ignore stale replayed Paused emission emitted right after a fresh StartOrResume
+                        if (awaitingStartTransition) {
+                            return@collect
+                        }
                         transitionServicePhase(ServiceExecutionPhase.PAUSED)
                         releaseServiceResources()
                         notificationThrottler.shouldDispatch(now, isTerminalOrLifecycle = true)
@@ -375,14 +422,20 @@ class DownloadForegroundService : Service() {
 
     private fun startForegroundNotification(initialText: String) {
         val notification = buildNotification("DualBoost Downloader", initialText, 0, true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Unable to promote service to foreground: ${e.message}")
+            releaseServiceResources()
+            stopSelf()
         }
     }
 
@@ -491,10 +544,16 @@ class DownloadForegroundService : Service() {
             val cancelIntent = Intent(this, DownloadForegroundService::class.java).apply {
                 action = ACTION_DISCARD_DOWNLOAD
             }
-            val cancelPending = PendingIntent.getService(
-                this, 3, cancelIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelPending)
+            val cancelPending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(
+                    this, 3, cancelIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            } else {
+                PendingIntent.getService(
+                    this, 3, cancelIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            }
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Discard", cancelPending)
         }
 
         return builder.build()
@@ -555,6 +614,8 @@ class DownloadForegroundService : Service() {
         const val EXTRA_URL = "extra_download_url"
         const val EXTRA_FORCE_SEQUENTIAL = "extra_force_sequential"
         const val EXTRA_ALLOW_BYPASS = "EXTRA_ALLOW_BYPASS"
+        const val EXTRA_TARGET_DIR = "extra_target_dir"
+        const val EXTRA_FILE_NAME = "extra_file_name"
 
         fun formatNotificationSpeedContent(
             wifiSpeedMBps: Double,

@@ -21,7 +21,7 @@ enum class QueueItemStatus {
         return when (this) {
             QUEUED -> next == DOWNLOADING || next == COMPLETED || next == PAUSED || next == FAILED || next == THREAT_DETECTED
             DOWNLOADING -> next == COMPLETED || next == PAUSED || next == FAILED || next == THREAT_DETECTED || next == QUEUED
-            PAUSED -> next == DOWNLOADING || next == QUEUED || next == FAILED
+            PAUSED -> next == DOWNLOADING || next == QUEUED || next == FAILED || next == COMPLETED || next == THREAT_DETECTED
             COMPLETED, FAILED, THREAT_DETECTED -> next == QUEUED
         }
     }
@@ -77,7 +77,8 @@ data class QueueItem(
         sb.append("  \"status\": \"").append(status.name).append("\",\n")
         sb.append("  \"totalBytes\": ").append(totalBytes).append(",\n")
         sb.append("  \"downloadedBytes\": ").append(downloadedBytes).append(",\n")
-        sb.append("  \"progressPercentage\": ").append(progressPercentage).append(",\n")
+        val safeProgress = if (progressPercentage.isFinite()) progressPercentage.coerceIn(0f, 1f) else 0f
+        sb.append("  \"progressPercentage\": ").append(safeProgress).append(",\n")
         sb.append("  \"addedTimestamp\": ").append(addedTimestamp).append(",\n")
         sb.append("  \"isSequentialMode\": ").append(isSequentialMode).append(",\n")
         if (errorMessage != null) {
@@ -90,27 +91,17 @@ data class QueueItem(
     }
 
     companion object {
-        fun escape(s: String): String {
-            return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t")
-        }
+        fun escape(s: String): String = DownloadHistoryItem.escape(s)
 
-        fun unescape(s: String): String {
-            return s.replace("\\\"", "\"")
-                .replace("\\\\", "\\")
-                .replace("\\n", "\n")
-                .replace("\\r", "\r")
-                .replace("\\t", "\t")
-        }
+        fun unescape(s: String): String = DownloadHistoryItem.unescape(s)
 
         fun fromJsonString(jsonStr: String): QueueItem? {
             val map = parseJsonObject(jsonStr) ?: return null
+            val url = map["url"]?.takeIf { it.isNotBlank() } ?: return null
+            val progress = map["progressPercentage"]?.toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
             return QueueItem(
                 id = map["id"] ?: UUID.randomUUID().toString(),
-                url = map["url"] ?: "",
+                url = url,
                 fileName = map["fileName"] ?: "file",
                 status = map["status"]?.let {
                     try {
@@ -121,10 +112,10 @@ data class QueueItem(
                 } ?: QueueItemStatus.QUEUED,
                 totalBytes = map["totalBytes"]?.toLongOrNull() ?: 0L,
                 downloadedBytes = map["downloadedBytes"]?.toLongOrNull() ?: 0L,
-                progressPercentage = map["progressPercentage"]?.toFloatOrNull() ?: 0f,
+                progressPercentage = progress,
                 addedTimestamp = map["addedTimestamp"]?.toLongOrNull() ?: System.currentTimeMillis(),
                 isSequentialMode = map["isSequentialMode"]?.toBooleanStrictOrNull() ?: true,
-                errorMessage = map["errorMessage"]?.takeIf { it != "null" && it.isNotBlank() }
+                errorMessage = map["errorMessage"]
             )
         }
 
@@ -156,7 +147,7 @@ data class QueueItem(
                     continue
                 }
                 if (c == '\\') {
-                    escapeNext = true
+                    if (inString) escapeNext = true
                     continue
                 }
                 if (c == '"') {
@@ -180,63 +171,25 @@ data class QueueItem(
             return items
         }
 
-        private fun parseJsonObject(json: String): Map<String, String>? {
-            val trimmed = json.trim()
+        private fun parseJsonObject(str: String): Map<String, String?>? {
+            val trimmed = str.trim()
             if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null
-            val map = mutableMapOf<String, String>()
-
-            var inString = false
-            var escapeNext = false
-            var currentKey = ""
-            val currentVal = java.lang.StringBuilder()
-            var readingKey = true
-
-            var i = 1
-            while (i < trimmed.length - 1) {
-                val c = trimmed[i]
-                if (escapeNext) {
-                    currentVal.append(c)
-                    escapeNext = false
-                    i++
-                    continue
+            val result = mutableMapOf<String, String?>()
+            val regex = Regex(""""([^"\\]*(?:\\.[^"\\]*)*)"\s*:\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|([^,\r\n}]+))""")
+            for (match in regex.findAll(trimmed)) {
+                val key = unescape(match.groupValues[1])
+                val strGroup = match.groups[2]
+                val rawVal = match.groups[3]?.value?.trim()
+                val value: String? = if (strGroup != null) {
+                    unescape(strGroup.value)
+                } else if (rawVal == null || rawVal == "null") {
+                    null
+                } else {
+                    rawVal
                 }
-                if (c == '\\') {
-                    escapeNext = true
-                    currentVal.append(c)
-                    i++
-                    continue
-                }
-                if (c == '"') {
-                    inString = !inString
-                    i++
-                    continue
-                }
-                if (!inString) {
-                    if (c == ':') {
-                        currentKey = currentVal.toString().trim()
-                        currentVal.setLength(0)
-                        readingKey = false
-                        i++
-                        continue
-                    } else if (c == ',') {
-                        val v = currentVal.toString().trim()
-                        if (currentKey.isNotBlank()) {
-                            map[currentKey] = unescape(v)
-                        }
-                        currentKey = ""
-                        currentVal.setLength(0)
-                        readingKey = true
-                        i++
-                        continue
-                    }
-                }
-                currentVal.append(c)
-                i++
+                result[key] = value
             }
-            if (currentKey.isNotBlank()) {
-                map[currentKey] = unescape(currentVal.toString().trim())
-            }
-            return map
+            return result
         }
     }
 }

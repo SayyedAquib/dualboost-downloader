@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,7 +37,8 @@ fun SocialMediaModalSheet(
 
     val haptic = LocalHapticFeedback.current
     val isDark = isSystemInDarkTheme()
-    var selectedQuality by remember { mutableStateOf(MediaQuality.MAX) }
+    val qualityKey = (state as? SocialIntakeState.Ready)?.originalUrl ?: (state as? SocialIntakeState.Resolving)?.url
+    var selectedQuality by remember(qualityKey) { mutableStateOf(MediaQuality.MAX) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -49,6 +52,7 @@ fun SocialMediaModalSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 36.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -156,7 +160,7 @@ fun SocialMediaModalSheet(
                                     contentColor = MaterialTheme.colorScheme.onSurface,
                                     selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     leadingContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    selectedLeadingContentColor = MaterialTheme.colorScheme.primary,
+                                    selectedLeadingContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     supportingContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     selectedSupportingContentColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                                 ),
@@ -176,9 +180,9 @@ fun SocialMediaModalSheet(
                                 supportingContent = {
                                     Text(
                                         text = when (quality) {
-                                            MediaQuality.MAX -> "Best resolution with pristine audio track"
-                                            MediaQuality.HD_720 -> "Faster download, perfect for mobile screen"
-                                            MediaQuality.AUDIO_ONLY -> "Extract MP3 audio track only"
+                                            MediaQuality.MAX -> "Best resolution with audio track when available"
+                                            MediaQuality.HD_720 -> "Faster download, ideal for mobile screens"
+                                            MediaQuality.AUDIO_ONLY -> "Extract audio track only (M4A / MP3)"
                                         },
                                         style = MaterialTheme.typography.bodySmall
                                     )
@@ -186,12 +190,9 @@ fun SocialMediaModalSheet(
                                 trailingContent = {
                                     RadioButton(
                                         selected = isSelected,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            selectedQuality = quality
-                                        },
+                                        onClick = null,
                                         colors = RadioButtonDefaults.colors(
-                                            selectedColor = MaterialTheme.colorScheme.primary
+                                            selectedColor = MaterialTheme.colorScheme.onPrimaryContainer
                                         )
                                     )
                                 },
@@ -295,7 +296,15 @@ fun SocialMediaModalSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(20.dp))
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Cancel", style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
 
                 is SocialIntakeState.Error -> {

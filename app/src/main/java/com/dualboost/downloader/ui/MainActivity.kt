@@ -66,6 +66,10 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { /* Handled */ }
 
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Handled */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -78,6 +82,15 @@ class MainActivity : ComponentActivity() {
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+            // Request legacy storage write permission on Android 8–10 so public Downloads works
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }
         }
 
@@ -116,26 +129,37 @@ class MainActivity : ComponentActivity() {
         try {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val hasClip = clipboard?.hasPrimaryClip() == true
-            val isText = clipboard?.primaryClipDescription?.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_PLAIN) == true
-            viewModel.onClipboardStateChanged(hasClip && isText)
+            val desc = clipboard?.primaryClipDescription
+            val isSupportedMime = desc != null && (
+                desc.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+                    desc.hasMimeType(android.content.ClipDescription.MIMETYPE_TEXT_HTML) ||
+                    desc.hasMimeType("text/uri-list")
+                )
+            viewModel.onClipboardStateChanged(hasClip && isSupportedMime)
         } catch (_: Exception) {}
     }
 
     private fun pasteFromClipboard(onMessage: (String) -> Unit) {
         try {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val rawText = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+            val primaryClip = clipboard?.primaryClip
+            val rawText = if (primaryClip != null && primaryClip.itemCount > 0) {
+                primaryClip.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+            } else null
             if (rawText.isNullOrBlank()) {
                 onMessage("Clipboard is empty")
                 viewModel.onClipboardStateChanged(false)
                 return
             }
-            val extracted = extractUrl(rawText)
-            if (extracted.isNotBlank() && (extracted.startsWith("http://") || extracted.startsWith("https://"))) {
-                viewModel.onUrlChanged(extracted)
+            val extracted = extractHttpUrl(rawText)
+            if (extracted.startsWith("https://", ignoreCase = true)) {
+                viewModel.onLinkReceived(extracted)
+                viewModel.onClipboardStateChanged(false)
+            } else if (extracted.startsWith("http://", ignoreCase = true)) {
+                onMessage("Only HTTPS links are supported for security")
                 viewModel.onClipboardStateChanged(false)
             } else {
-                onMessage("Clipboard does not contain a web URL")
+                onMessage("Clipboard does not contain a valid HTTPS URL")
                 viewModel.onClipboardStateChanged(false)
             }
         } catch (e: Exception) {
@@ -150,26 +174,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        val isPlainText = intent?.type?.startsWith("text/plain", ignoreCase = true) == true
+        if (intent?.action == Intent.ACTION_SEND && isPlainText) {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
             if (!sharedText.isNullOrBlank()) {
-                val extracted = extractUrl(sharedText)
-                if (extracted.isNotBlank()) {
-                    viewModel.onUrlChanged(extracted)
+                val extracted = extractHttpUrl(sharedText)
+                if (extracted.startsWith("https://", ignoreCase = true)) {
+                    viewModel.onLinkReceived(extracted)
                 }
             }
         }
-    }
-
-    // SEC-AUDIT H-4: Hardened URL extraction — returns empty string instead of raw text
-    // to prevent injection of non-HTTP URIs (file://, javascript:, etc.) via ACTION_SEND
-    private fun extractUrl(text: String): String {
-        val parts = text.split("\\s+".toRegex())
-        val candidate = parts.firstOrNull {
-            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
-        } ?: return ""
-        // Validate the URL is structurally well-formed via OkHttp's strict parser
-        return candidate.toHttpUrlOrNull()?.toString() ?: ""
     }
 
     private fun openDownloadedFile(filePath: String, contentUriString: String? = null, onMessage: (String) -> Unit = {}) {
@@ -239,12 +253,21 @@ class MainActivity : ComponentActivity() {
                 if (launchIntent != null) {
                     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivity(launchIntent)
-                } else {
-                    val sysIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(Uri.parse(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).toURI().toString()), "*/*")
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    return
+                }
+                // Never build a raw file:// URI on API 24+ (throws FileUriExposedException); use content/FileProvider URI instead
+                val contentUri = contentUriString?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                    ?: File(filePath).takeIf { it.exists() }?.let {
+                        FileProvider.getUriForFile(this, "${applicationContext.packageName}.fileprovider", it)
                     }
-                    startActivity(sysIntent)
+                if (contentUri != null) {
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(contentUri, contentResolver.getType(contentUri) ?: "*/*")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(viewIntent)
+                } else {
+                    onMessage("No Files app available to open Downloads folder")
                 }
             } catch (e: Exception) {
                 onMessage("Could not open Files app: ${e.message}")
@@ -287,7 +310,6 @@ fun MainScreen(
     val wifiSignalLevel by viewModel.wifiSignalLevel.collectAsState()
     val cellularSignalLevel by viewModel.cellularSignalLevel.collectAsState()
     val cellularGeneration by viewModel.cellularGeneration.collectAsState()
-    val cellularNetworkConfig by viewModel.cellularNetworkConfig.collectAsState()
     val wifiDetails by viewModel.wifiDetails.collectAsState()
     val batteryGuidanceState by viewModel.batteryGuidanceState.collectAsState()
     val networkTopology by viewModel.networkTopology.collectAsState()
@@ -299,6 +321,15 @@ fun MainScreen(
     val urlInput by viewModel.urlInput.collectAsState()
     val clipboardSuggestionState by viewModel.clipboardSuggestionState.collectAsState()
     val sequentialStreamMode by viewModel.sequentialStreamMode.collectAsState()
+    val uiMessage by viewModel.uiMessage.collectAsState()
+
+    LaunchedEffect(uiMessage) {
+        val msg = uiMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.consumeUiMessage()
+        }
+    }
 
     // Haptic feedback on completion
     LaunchedEffect(downloadState) {
@@ -801,19 +832,19 @@ fun MainScreen(
                         ),
                         colors = ListItemDefaults.colors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                         ),
                         leadingContent = {
                             Surface(
                                 shape = MaterialShapes.Cookie9Sided.toShape(),
-                                color = if (isSequentialActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                color = if (isSequentialActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         painter = painterResource(if (isSequentialActive) DualBoostIcons.PlayCircleFilled else DualBoostIcons.PlayCircle),
                                         contentDescription = null,
-                                        tint = if (isSequentialActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        tint = if (isSequentialActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -824,7 +855,7 @@ fun MainScreen(
                                 Text(
                                     text = seqUi.statusText,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (isSequentialActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isSequentialActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (seqUi.isManualOverride) {
                                     Spacer(modifier = Modifier.height(4.dp))
@@ -852,10 +883,7 @@ fun MainScreen(
                         trailingContent = {
                             Switch(
                                 checked = isSequentialActive,
-                                onCheckedChange = { isChecked ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.setSequentialStreamMode(isChecked)
-                                },
+                                onCheckedChange = null,
                                 thumbContent = {
                                     if (isSequentialActive) {
                                         Icon(
@@ -866,9 +894,9 @@ fun MainScreen(
                                     }
                                 },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = MaterialTheme.colorScheme.primary,
-                                    checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
-                                    checkedIconColor = MaterialTheme.colorScheme.onPrimary
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                    checkedIconColor = MaterialTheme.colorScheme.primary
                                 )
                             )
                         },
@@ -974,8 +1002,9 @@ fun MainScreen(
                     }
 
                     is DownloadState.Downloading -> {
+                        val clampedProgress = state.progressPercentage.coerceIn(0f, 1f)
                         val animatedProgress by animateFloatAsState(
-                            targetValue = state.progressPercentage,
+                            targetValue = clampedProgress,
                             animationSpec = tween(150),
                             label = "ProgressAnimation"
                         )
@@ -1005,11 +1034,11 @@ fun MainScreen(
                                         )
                                         val remainingBytes = kotlin.math.max(0L, state.totalBytes - state.downloadedBytes)
                                         val etaSubText = state.estimatedSecondsRemaining?.let {
-                                            " • ${com.dualboost.downloader.data.formatEta(it)} left (${formatBytes(remainingBytes)} left)"
-                                        } ?: if (remainingBytes > 0 && state.totalBytes > 0) " • ${formatBytes(remainingBytes)} left" else ""
+                                            "${com.dualboost.downloader.data.formatEta(it)} left • ${formatBytes(remainingBytes)} remaining"
+                                        } ?: if (remainingBytes > 0 && state.totalBytes > 0) "${formatBytes(remainingBytes)} remaining" else if (state.totalBytes <= 0) "Unknown file size" else "Finishing..."
 
                                         Text(
-                                            text = "${formatBytes(state.downloadedBytes)} of ${formatBytes(state.totalBytes)}$etaSubText",
+                                            text = etaSubText,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1047,9 +1076,14 @@ fun MainScreen(
                                         if (streamReadiness != StreamReadiness.DISABLED) {
                                             Spacer(modifier = Modifier.height(4.dp))
                                             val isReady = streamReadiness == StreamReadiness.READY
-                                            val badgeBgColor = if (isReady) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
-                                            val badgeBorderColor = if (isReady) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
-                                            val badgeContentColor = if (isReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer
+                                            val badgeBgColor = if (isReady) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                                            val badgeBorderColor = if (isReady) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+                                            val badgeContentColor = if (isReady) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                                            val bufferTargetBytes = if (state.supportsRanges) {
+                                                minOf(24 * 1024 * 1024L, state.totalBytes.coerceAtLeast(1L))
+                                            } else {
+                                                minOf(24 * 1024 * 1024L, maxOf(1024 * 1024L, (state.totalBytes.coerceAtLeast(0L) * 0.02).toLong()))
+                                            }
 
                                             Surface(
                                                 shape = MaterialTheme.shapes.small,
@@ -1069,7 +1103,7 @@ fun MainScreen(
                                                     Spacer(modifier = Modifier.width(4.dp))
                                                     Text(
                                                         text = if (isReady) "⚡ Stream Ready • ${formatBytes(state.contiguousPlayableBytes)} buffered"
-                                                               else "⚡ Buffering Stream • ${formatBytes(state.contiguousPlayableBytes)} / 24 MB",
+                                                               else "⚡ Buffering Stream • ${formatBytes(state.contiguousPlayableBytes)} / ${formatBytes(bufferTargetBytes)}",
                                                         style = MaterialTheme.typography.labelSmallEmphasized,
                                                         color = badgeContentColor
                                                     )
@@ -1132,7 +1166,7 @@ fun MainScreen(
                                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                                     ) {
                                         Text(
-                                            text = "${(state.progressPercentage * 100).toInt()}%",
+                                            text = "${(clampedProgress * 100).toInt()}%",
                                             style = MaterialTheme.typography.titleMediumEmphasized,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
@@ -1500,8 +1534,17 @@ fun MainScreen(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
+                                    val savedLabel = remember(state.filePath, state.contentUriString) {
+                                        val parent = File(state.filePath).parentFile?.name
+                                        when {
+                                            !state.contentUriString.isNullOrBlank() -> "Saved to Downloads"
+                                            !parent.isNullOrBlank() && parent.equals("Download", ignoreCase = true) -> "Saved to Downloads"
+                                            !parent.isNullOrBlank() -> "Saved to $parent"
+                                            else -> "Saved to device storage"
+                                        }
+                                    }
                                     Text(
-                                        text = "Saved to Downloads folder",
+                                        text = savedLabel,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
                                     )
@@ -1521,96 +1564,31 @@ fun MainScreen(
                     }
 
                     is DownloadState.ThreatDetected -> {
-                        Card(
+                        // Decision controls live solely in SecurityThreatDialog to avoid duplicate blocking UI / TalkBack nodes
+                        OutlinedCard(
                             shape = MaterialTheme.shapes.largeIncreased,
                             modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(
+                            colors = CardDefaults.outlinedCardColors(
                                 containerColor = MaterialTheme.colorScheme.errorContainer
                             ),
-                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error)
                         ) {
-                            Column(modifier = Modifier.padding(20.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        painter = painterResource(DualBoostIcons.Security),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = "🛑 Threat Blocked",
-                                        style = MaterialTheme.typography.titleMediumEmphasized,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    painter = painterResource(DualBoostIcons.Security),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = state.threat.description,
+                                    text = "Download blocked — review security alert to discard or override.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                val safeInteraction = remember { MutableInteractionSource() }
-                                val overrideInteraction = remember { MutableInteractionSource() }
-                                ButtonGroup(
-                                    overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    customItem(
-                                        buttonGroupContent = {
-                                            Button(
-                                                onClick = { viewModel.resetToIdle() },
-                                                shapes = ButtonDefaults.shapes(),
-                                                interactionSource = safeInteraction,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .animateWidth(safeInteraction, compressionLimit = 8.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = MaterialTheme.colorScheme.error,
-                                                    contentColor = MaterialTheme.colorScheme.onError
-                                                )
-                                            ) {
-                                                Text("Safe Discard", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
-                                            }
-                                        },
-                                        menuContent = { menuState ->
-                                            DropdownMenuItem(
-                                                text = { Text("Safe Discard") },
-                                                leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Shield), contentDescription = null) },
-                                                onClick = {
-                                                    menuState.dismiss()
-                                                    viewModel.resetToIdle()
-                                                }
-                                            )
-                                        }
-                                    )
-                                    customItem(
-                                        buttonGroupContent = {
-                                            OutlinedButton(
-                                                onClick = { viewModel.startDownloadWithBypass(state.url) },
-                                                shapes = ButtonDefaults.shapes(),
-                                                interactionSource = overrideInteraction,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .animateWidth(overrideInteraction, compressionLimit = 8.dp)
-                                            ) {
-                                                Text("Override & Download", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        },
-                                        menuContent = { menuState ->
-                                            DropdownMenuItem(
-                                                text = { Text("Override & Download") },
-                                                leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Warning), contentDescription = null) },
-                                                onClick = {
-                                                    menuState.dismiss()
-                                                    viewModel.startDownloadWithBypass(state.url)
-                                                }
-                                            )
-                                        }
-                                    )
-                                }
                             }
                         }
                     }
@@ -1815,7 +1793,7 @@ fun MainScreen(
                                         }
                                     }
                                     Text(
-                                        text = "${(state.progressPercentage * 100).toInt()}%",
+                                        text = "${(state.progressPercentage.coerceIn(0f, 1f) * 100).toInt()}%",
                                         style = MaterialTheme.typography.titleMediumEmphasized,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -2321,14 +2299,31 @@ fun formatDuration(seconds: Long): String {
     }
 }
 
+/**
+ * Extracts and validates the first HTTP(S) URL from shared or pasted text,
+ * trimming wrapping quotes, brackets, and trailing punctuation.
+ */
+internal fun extractHttpUrl(text: String): String {
+    val parts = text.split("\\s+".toRegex())
+    for (part in parts) {
+        val cleaned = part
+            .trimStart('"', '\'', '(', '[', '<', '{')
+            .trimEnd('"', '\'', ')', ']', '>', '}', '.', ',', ';', '!', '?')
+        if (cleaned.startsWith("https://", ignoreCase = true) || cleaned.startsWith("http://", ignoreCase = true)) {
+            cleaned.toHttpUrlOrNull()?.let { return it.toString() }
+        }
+    }
+    return ""
+}
+
 fun cleanDisplayName(name: String): String {
     val decoded = try {
-        java.net.URLDecoder.decode(name, "UTF-8")
+        // Preserve literal '+' signs (URLDecoder converts '+' into spaces)
+        java.net.URLDecoder.decode(name.replace("+", "%2B"), "UTF-8")
     } catch (_: Exception) {
         name
     }
     return decoded
-        .replace("_20", " ")
         .replace("%20", " ")
         .replace("__", " ")
         .replace(Regex("\\s+"), " ")

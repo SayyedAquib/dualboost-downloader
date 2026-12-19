@@ -133,6 +133,13 @@ open class MainViewModel(
     private val _socialIntakeState = MutableStateFlow<SocialIntakeState>(SocialIntakeState.Idle)
     val socialIntakeState: StateFlow<SocialIntakeState> = _socialIntakeState.asStateFlow()
 
+    private val _uiMessage = MutableStateFlow<String?>(null)
+    val uiMessage: StateFlow<String?> = _uiMessage.asStateFlow()
+
+    fun consumeUiMessage() {
+        _uiMessage.value = null
+    }
+
     private fun setSocialIntakeState(next: SocialIntakeState) {
         val current = _socialIntakeState.value
         if (current.canTransitionTo(next)) {
@@ -169,14 +176,20 @@ open class MainViewModel(
             result.onSuccess { asset ->
                 setSocialIntakeState(SocialIntakeState.Idle)
                 _urlInput.value = asset.streamUrl
-                startDownload(asset.streamUrl)
+                val seqPref = if (asset.isAudioOnly) false else _isSequentialStreamRequested.value
+                repository?.startDownload(asset.streamUrl, forceSequentialMode = seqPref)
+                    ?: startDownload(asset.streamUrl)
+                if (asset.suggestedFilename.isNotBlank()) {
+                    _uiMessage.value = "Starting ${asset.suggestedFilename}"
+                }
             }.onFailure { err ->
                 setSocialIntakeState(
                     SocialIntakeState.Error(
                         url = url,
                         message = err.message ?: "Failed to resolve media stream",
                         platform = platform,
-                        attemptedQuality = quality
+                        attemptedQuality = quality,
+                        wasEnqueue = false
                     )
                 )
             }
@@ -197,13 +210,16 @@ open class MainViewModel(
                     fileName = asset.suggestedFilename,
                     isSequentialMode = !asset.isAudioOnly
                 )
+                repository?.queueCoordinator?.startQueue()
+                _uiMessage.value = "Added to queue: ${asset.suggestedFilename}"
             }.onFailure { err ->
                 setSocialIntakeState(
                     SocialIntakeState.Error(
                         url = url,
                         message = err.message ?: "Failed to resolve media stream",
                         platform = platform,
-                        attemptedQuality = quality
+                        attemptedQuality = quality,
+                        wasEnqueue = true
                     )
                 )
             }
@@ -211,7 +227,12 @@ open class MainViewModel(
     }
 
     fun retrySocialResolution(url: String, quality: MediaQuality = MediaQuality.MAX) {
-        startSocialDownload(url, quality)
+        val wasEnqueue = (_socialIntakeState.value as? SocialIntakeState.Error)?.wasEnqueue == true
+        if (wasEnqueue) {
+            enqueueSocialDownload(url, quality)
+        } else {
+            startSocialDownload(url, quality)
+        }
     }
 
     private val _batteryGuidanceState = MutableStateFlow(BatteryGuidanceState.NOT_REQUIRED)
@@ -514,7 +535,7 @@ open class MainViewModel(
 
     fun onClipboardChecked(url: String?) {
         val trimmed = url?.trim()
-        if (!trimmed.isNullOrBlank() && (trimmed.startsWith("http://") || trimmed.startsWith("https://"))) {
+        if (!trimmed.isNullOrBlank() && trimmed.startsWith("https://", ignoreCase = true)) {
             if (_urlInput.value.isBlank()) {
                 val current = _clipboardSuggestionState.value
                 if (current !is ClipboardSuggestionState.UrlDetected || current.url != trimmed) {
@@ -555,9 +576,19 @@ open class MainViewModel(
         _urlInput.value = newUrl
         if (newUrl.isNotBlank()) {
             updateClipboardSuggestion(ClipboardSuggestionState.Hidden)
-            checkAndPrepareSocialLink(newUrl)
         }
         _selectedPreset.value = DEFAULT_PRESETS.firstOrNull { it.url == newUrl.trim() }
+    }
+
+    /**
+     * Explicit entry point for pasted or shared links (ACTION_SEND / Paste button),
+     * safely opening the social media sheet without interrupting manual typing.
+     */
+    fun onLinkReceived(url: String) {
+        onUrlChanged(url)
+        if (url.isNotBlank()) {
+            checkAndPrepareSocialLink(url)
+        }
     }
 
     fun onPresetSelected(preset: QuickTestPreset) {
@@ -635,7 +666,7 @@ open class MainViewModel(
     }
 
     fun testWorkerConnectivity(rawUrl: String, secretKey: String) {
-        viewModelScope.launch {
+        scope.launch {
             repository?.testWorkerConnectivity(rawUrl, secretKey)
         }
     }

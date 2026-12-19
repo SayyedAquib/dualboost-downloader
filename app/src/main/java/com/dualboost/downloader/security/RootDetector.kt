@@ -54,10 +54,27 @@ object RootDetector {
         }
     }
 
+    internal fun isSafePathDir(dir: String): Boolean {
+        val trimmed = dir.trim()
+        return trimmed.isNotEmpty()
+    }
+
+    internal fun containsSuspiciousMountEntry(mounts: String): Boolean {
+        return SUSPICIOUS_MOUNT_REGEX.containsMatchIn(mounts)
+    }
+
+    internal fun containsSuspiciousMapsEntry(maps: String): Boolean {
+        return SUSPICIOUS_MAPS_REGEX.containsMatchIn(maps)
+    }
+
+    private val SUSPICIOUS_MOUNT_REGEX = Regex("""(^|[/.\s_-])(magisk|kernelsu)([/.\s_-]|$)""", RegexOption.IGNORE_CASE)
+    private val SUSPICIOUS_MAPS_REGEX = Regex("""(^|[/.\s_-])(zygisk|riru|libsu)([/.\s_-]|$)""", RegexOption.IGNORE_CASE)
+
     private fun checkSuInPath(): Boolean {
         return try {
             val pathEnv = System.getenv("PATH") ?: ""
             pathEnv.split(":").any { dir ->
+                if (!isSafePathDir(dir)) return@any false
                 try {
                     File(dir.trim(), "su").exists()
                 } catch (_: Exception) {
@@ -82,7 +99,7 @@ object RootDetector {
     private fun checkMountPoints(): Boolean {
         return try {
             val mounts = File("/proc/self/mounts").readText()
-            mounts.contains("magisk") || mounts.contains("kernelsu")
+            containsSuspiciousMountEntry(mounts)
         } catch (_: Exception) {
             false
         }
@@ -91,7 +108,7 @@ object RootDetector {
     private fun checkMaps(): Boolean {
         return try {
             val maps = File("/proc/self/maps").readText()
-            maps.contains("zygisk") || maps.contains("riru") || maps.contains("libsu")
+            containsSuspiciousMapsEntry(maps)
         } catch (_: Exception) {
             false
         }

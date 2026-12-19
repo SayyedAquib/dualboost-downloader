@@ -43,6 +43,8 @@ class ThreatDetectionEngine {
         private val MEDIA_EXTENSIONS = setOf(
             "mp4", "mkv", "avi", "mov", "webm", "flv", "wmv", "m4v", "mp3", "aac", "wav", "flac"
         )
+
+        private val EXECUTABLE_MAGIC_CHECK_EXTENSIONS = MEDIA_EXTENSIONS + setOf("bin", "")
     }
 
     /**
@@ -54,7 +56,9 @@ class ThreatDetectionEngine {
         userReportedName: String? = null
     ): ThreatAssessment {
         val uri = runCatching { URI(url) }.getOrNull()
-        val host = uri?.host?.lowercase(Locale.ROOT) ?: ""
+            ?: runCatching { URI(url.trim().replace(" ", "%20")) }.getOrNull()
+        val host = uri?.host?.lowercase(Locale.ROOT)
+            ?: url.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
 
         // 1. Check known malicious domains
         if (KNOWN_MALICIOUS_DOMAINS.any { host == it || host.endsWith(".$it") }) {
@@ -69,7 +73,7 @@ class ThreatDetectionEngine {
         }
 
         // 2. Parse candidate filenames from Content-Disposition, URL path, query params, or user-reported name
-        val contentDisposition = headers["Content-Disposition"] ?: headers["content-disposition"]
+        val contentDisposition = findHeaderIgnoreCase(headers, "Content-Disposition")
         val candidates = collectCandidateFilenames(uri, contentDisposition, userReportedName)
 
         // 3. Check for double extension trap across candidates (e.g. .mkv.apk or .mp4.apk)
@@ -103,7 +107,7 @@ class ThreatDetectionEngine {
         }
 
         // 5. Check Content-Type / MIME type for APK or executable payloads
-        val contentType = (headers["Content-Type"] ?: headers["content-type"])
+        val contentType = findHeaderIgnoreCase(headers, "Content-Type")
             ?.substringBefore(';')
             ?.trim()
             ?.lowercase(Locale.ROOT)
@@ -132,17 +136,20 @@ class ThreatDetectionEngine {
         if (bytes.size < 4) return ThreatAssessment.clean()
         val ext = reportedExtension.lowercase(Locale.ROOT).removePrefix(".")
 
-        // If reported as media file (video/audio)
-        if (MEDIA_EXTENSIONS.contains(ext)) {
-            // Check for PK (ZIP / APK / JAR): 0x50, 0x4B, 0x03, 0x04
-            if (bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() &&
-                bytes[2] == 0x03.toByte() && bytes[3] == 0x04.toByte()
-            ) {
+        // Check disguised executable signatures on media files and generic extensionless/.bin fallbacks
+        if (EXECUTABLE_MAGIC_CHECK_EXTENSIONS.contains(ext)) {
+            // Check for PK (ZIP / APK / JAR): local header 0x0304, empty archive 0x0506, spanned 0x0708
+            val isPkZip = bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() && (
+                (bytes[2] == 0x03.toByte() && bytes[3] == 0x04.toByte()) ||
+                    (bytes[2] == 0x05.toByte() && bytes[3] == 0x06.toByte()) ||
+                    (bytes[2] == 0x07.toByte() && bytes[3] == 0x08.toByte())
+                )
+            if (isPkZip) {
                 return ThreatAssessment(
                     isThreat = true,
                     threatType = ThreatType.MAGIC_BYTE_MISMATCH,
                     severity = ThreatSeverity.CRITICAL,
-                    description = "File is disguised as '.$ext' but contains Android APK / ZIP package headers (PK..).",
+                    description = "File is disguised as '.${ext.ifBlank { "bin" }}' but contains Android APK / ZIP package headers (PK..).",
                     originalTarget = ext,
                     disguisedTarget = "application/vnd.android.package-archive"
                 )
@@ -154,7 +161,7 @@ class ThreatDetectionEngine {
                     isThreat = true,
                     threatType = ThreatType.MAGIC_BYTE_MISMATCH,
                     severity = ThreatSeverity.CRITICAL,
-                    description = "File is disguised as '.$ext' but contains Windows executable binary signatures (MZ..).",
+                    description = "File is disguised as '.${ext.ifBlank { "bin" }}' but contains Windows executable binary signatures (MZ..).",
                     originalTarget = ext,
                     disguisedTarget = "application/x-msdownload"
                 )
@@ -168,9 +175,35 @@ class ThreatDetectionEngine {
                     isThreat = true,
                     threatType = ThreatType.MAGIC_BYTE_MISMATCH,
                     severity = ThreatSeverity.CRITICAL,
-                    description = "File is disguised as '.$ext' but contains ELF native binary executable signatures.",
+                    description = "File is disguised as '.${ext.ifBlank { "bin" }}' but contains ELF native binary executable signatures.",
                     originalTarget = ext,
                     disguisedTarget = "application/x-executable"
+                )
+            }
+
+            // Check for DEX (Dalvik Executable): "dex\n"
+            if (bytes[0] == 0x64.toByte() && bytes[1] == 0x65.toByte() &&
+                bytes[2] == 0x78.toByte() && bytes[3] == 0x0A.toByte()
+            ) {
+                return ThreatAssessment(
+                    isThreat = true,
+                    threatType = ThreatType.MAGIC_BYTE_MISMATCH,
+                    severity = ThreatSeverity.CRITICAL,
+                    description = "File is disguised as '.${ext.ifBlank { "bin" }}' but contains Android DEX bytecode signatures.",
+                    originalTarget = ext,
+                    disguisedTarget = "application/x-dex"
+                )
+            }
+
+            // Check for shell/script shebang: "#!"
+            if (bytes[0] == 0x23.toByte() && bytes[1] == 0x21.toByte()) {
+                return ThreatAssessment(
+                    isThreat = true,
+                    threatType = ThreatType.MAGIC_BYTE_MISMATCH,
+                    severity = ThreatSeverity.CRITICAL,
+                    description = "File is disguised as '.${ext.ifBlank { "bin" }}' but contains an executable script shebang (#!).",
+                    originalTarget = ext,
+                    disguisedTarget = "application/x-sh"
                 )
             }
         }
@@ -205,21 +238,36 @@ class ThreatDetectionEngine {
         return false
     }
 
-    private fun extractFilenameFromContentDisposition(cd: String?): String? {
-        if (cd.isNullOrBlank()) return null
+    private fun findHeaderIgnoreCase(headers: Map<String, String>, name: String): String? {
+        return headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+    }
 
-        // Try RFC 5987 extended form first: filename*=UTF-8''percent%20encoded%20name.apk
-        val rfc5987Match = Regex("""filename\*\s*=\s*([^']+)''([^;\s]+)""", RegexOption.IGNORE_CASE).find(cd)
-        if (rfc5987Match != null) {
-            val encoded = rfc5987Match.groupValues.getOrNull(2)?.trim() ?: ""
-            return runCatching {
-                URLDecoder.decode(encoded, StandardCharsets.UTF_8.name())
+    private fun extractAllFilenamesFromContentDisposition(cd: String?): List<String> {
+        if (cd.isNullOrBlank()) return emptyList()
+        val results = mutableListOf<String>()
+
+        // RFC 5987 extended form: filename*=UTF-8''percent%20encoded%20name.apk
+        Regex("""filename\*\s*=\s*([^']+)''([^;\s]+)""", RegexOption.IGNORE_CASE).findAll(cd).forEach { match ->
+            val encoded = match.groupValues.getOrNull(2)?.trim()?.removeSurrounding("\"") ?: ""
+            val decoded = runCatching {
+                URLDecoder.decode(encoded.replace("+", "%2B"), StandardCharsets.UTF_8.name())
             }.getOrElse { encoded }
+            if (decoded.isNotBlank()) results.add(decoded)
         }
 
-        // Fallback: simple quoted or unquoted form: filename="name.apk" or filename=name.apk
-        val simpleMatch = Regex("""filename\s*=\s*['"]?([^'";]+)['"]?""", RegexOption.IGNORE_CASE).find(cd)
-        return simpleMatch?.groupValues?.getOrNull(1)?.trim()
+        // Legacy quoted form: filename="name.apk"
+        Regex("""(?<!\*)filename\s*=\s*"([^"]+)"""", RegexOption.IGNORE_CASE).findAll(cd).forEach { match ->
+            val value = match.groupValues.getOrNull(1)?.trim() ?: ""
+            if (value.isNotBlank()) results.add(value)
+        }
+
+        // Legacy unquoted form: filename=name.apk
+        Regex("""(?<!\*)filename\s*=\s*([^"';\s]+)""", RegexOption.IGNORE_CASE).findAll(cd).forEach { match ->
+            val value = match.groupValues.getOrNull(1)?.trim() ?: ""
+            if (value.isNotBlank()) results.add(value)
+        }
+
+        return results
     }
 
     private fun collectCandidateFilenames(
@@ -228,22 +276,25 @@ class ThreatDetectionEngine {
         userReportedName: String?
     ): List<String> {
         val list = mutableListOf<String>()
-        extractFilenameFromContentDisposition(contentDisposition)?.let { list.add(it) }
+        list.addAll(extractAllFilenamesFromContentDisposition(contentDisposition))
         userReportedName?.let { list.add(it) }
 
         val pathSegment = uri?.path?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
         if (pathSegment != null) list.add(pathSegment)
 
-        val query = uri?.query
+        val query = uri?.rawQuery ?: uri?.query
         if (!query.isNullOrBlank()) {
             val queryParams = query.split('&')
             for (param in queryParams) {
                 val pair = param.split('=', limit = 2)
                 if (pair.size == 2 && (pair[0].equals("file", ignoreCase = true) || pair[0].equals("filename", ignoreCase = true))) {
-                    list.add(pair[1])
+                    val decoded = runCatching {
+                        URLDecoder.decode(pair[1].replace("+", "%2B"), StandardCharsets.UTF_8.name())
+                    }.getOrElse { pair[1] }
+                    list.add(decoded)
                 }
             }
         }
-        return list.map { it.lowercase(Locale.ROOT) }
+        return list.map { it.trim().trimEnd('.').lowercase(Locale.ROOT) }.filter { it.isNotBlank() }
     }
 }

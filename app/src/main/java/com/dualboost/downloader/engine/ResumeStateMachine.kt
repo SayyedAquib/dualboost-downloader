@@ -9,7 +9,8 @@ enum class ResumeInvalidationReason(val description: String) {
     SIZE_MISMATCH("Physical file length does not match server Content-Length"),
     URL_MISMATCH("Metadata URL does not match target URL"),
     ETAG_CHANGED("Server ETag validator changed or disappeared"),
-    LAST_MODIFIED_CHANGED("Server Last-Modified validator changed or disappeared")
+    LAST_MODIFIED_CHANGED("Server Last-Modified validator changed or disappeared"),
+    INVALID_METADATA("Metadata chunk size is invalid or corrupted")
 }
 
 /**
@@ -44,6 +45,12 @@ sealed class ResumeDecision {
         ): ResumeDecision {
             if (existingMeta == null) return FreshStart
 
+            if (existingMeta.chunkSize <= 0L) {
+                return Invalidated(
+                    reason = ResumeInvalidationReason.INVALID_METADATA,
+                    shouldCleanArtifacts = true
+                )
+            }
             if (!physicalFileExisted) {
                 return Invalidated(
                     reason = ResumeInvalidationReason.PHYSICAL_FILE_MISSING,

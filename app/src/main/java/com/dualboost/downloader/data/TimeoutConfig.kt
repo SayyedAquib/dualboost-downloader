@@ -67,16 +67,16 @@ data class TimeoutConfig(
     val customRetryBackoffMs: Long = 300L
 ) {
     val effectiveConnectTimeoutSeconds: Int
-        get() = if (profile == TimeoutProfile.CUSTOM) customConnectTimeoutSeconds else profile.connectTimeoutSeconds
+        get() = if (profile == TimeoutProfile.CUSTOM) customConnectTimeoutSeconds.coerceIn(3, 60) else profile.connectTimeoutSeconds
 
     val effectiveReadTimeoutSeconds: Int
-        get() = if (profile == TimeoutProfile.CUSTOM) customReadTimeoutSeconds else profile.readTimeoutSeconds
+        get() = if (profile == TimeoutProfile.CUSTOM) customReadTimeoutSeconds.coerceIn(5, 120) else profile.readTimeoutSeconds
 
     val effectiveMaxChunkRetries: Int
-        get() = if (profile == TimeoutProfile.CUSTOM) customMaxChunkRetries else profile.maxChunkRetries
+        get() = if (profile == TimeoutProfile.CUSTOM) customMaxChunkRetries.coerceIn(1, 15) else profile.maxChunkRetries
 
     val effectiveRetryBackoffMs: Long
-        get() = if (profile == TimeoutProfile.CUSTOM) customRetryBackoffMs else profile.retryBackoffMs
+        get() = if (profile == TimeoutProfile.CUSTOM) customRetryBackoffMs.coerceIn(50L, 3000L) else profile.retryBackoffMs
 
     fun getBadgeLabel(): String {
         return when (profile) {

@@ -41,7 +41,8 @@ data class DownloadHistoryItem(
             sb.append("  \"sha256Checksum\": null,\n")
         }
         sb.append("  \"durationSeconds\": ").append(durationSeconds).append(",\n")
-        sb.append("  \"averageSpeedMBps\": ").append(averageSpeedMBps).append(",\n")
+        val safeSpeed = if (averageSpeedMBps.isFinite()) averageSpeedMBps else 0.0
+        sb.append("  \"averageSpeedMBps\": ").append(safeSpeed).append(",\n")
         sb.append("  \"isDualChannel\": ").append(isDualChannel).append("\n")
         sb.append("}")
         return sb.toString()
@@ -49,19 +50,62 @@ data class DownloadHistoryItem(
 
     companion object {
         fun escape(s: String): String {
-            return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t")
+            return buildString(s.length + 8) {
+                for (ch in s) {
+                    when (ch) {
+                        '\\' -> append("\\\\")
+                        '"' -> append("\\\"")
+                        '\b' -> append("\\b")
+                        '\u000C' -> append("\\f")
+                        '\n' -> append("\\n")
+                        '\r' -> append("\\r")
+                        '\t' -> append("\\t")
+                        else -> if (ch.code < 0x20) {
+                            append(String.format(java.util.Locale.US, "\\u%04x", ch.code))
+                        } else {
+                            append(ch)
+                        }
+                    }
+                }
+            }
         }
 
         fun unescape(s: String): String {
-            return s.replace("\\\"", "\"")
-                .replace("\\\\", "\\")
-                .replace("\\n", "\n")
-                .replace("\\r", "\r")
-                .replace("\\t", "\t")
+            return buildString(s.length) {
+                var i = 0
+                while (i < s.length) {
+                    val c = s[i]
+                    if (c == '\\' && i + 1 < s.length) {
+                        when (val next = s[i + 1]) {
+                            '\\' -> append('\\')
+                            '"' -> append('"')
+                            '/' -> append('/')
+                            'b' -> append('\b')
+                            'f' -> append('\u000C')
+                            'n' -> append('\n')
+                            'r' -> append('\r')
+                            't' -> append('\t')
+                            'u' -> if (i + 5 < s.length) {
+                                val hex = s.substring(i + 2, i + 6)
+                                val code = hex.toIntOrNull(16)
+                                if (code != null) {
+                                    append(code.toChar())
+                                    i += 4
+                                } else {
+                                    append("\\u")
+                                }
+                            } else {
+                                append("\\u")
+                            }
+                            else -> append(next)
+                        }
+                        i += 2
+                    } else {
+                        append(c)
+                        i++
+                    }
+                }
+            }
         }
 
         /**
@@ -69,16 +113,19 @@ data class DownloadHistoryItem(
          */
         fun fromJsonString(jsonStr: String): DownloadHistoryItem? {
             val map = parseJsonObject(jsonStr) ?: return null
+            val fileName = map["fileName"] ?: return null
+            val filePath = map["filePath"] ?: return null
+            val speed = map["averageSpeedMBps"]?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
             return DownloadHistoryItem(
                 id = map["id"] ?: UUID.randomUUID().toString(),
-                fileName = map["fileName"] ?: "download",
-                filePath = map["filePath"] ?: "",
-                contentUriString = map["contentUriString"]?.takeIf { it != "null" && it.isNotBlank() },
+                fileName = fileName,
+                filePath = filePath,
+                contentUriString = map["contentUriString"]?.takeIf { it.isNotBlank() },
                 fileSize = map["fileSize"]?.toLongOrNull() ?: 0L,
                 timestamp = map["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis(),
-                sha256Checksum = map["sha256Checksum"]?.takeIf { it != "null" && it.isNotBlank() },
+                sha256Checksum = map["sha256Checksum"],
                 durationSeconds = map["durationSeconds"]?.toLongOrNull() ?: 0L,
-                averageSpeedMBps = map["averageSpeedMBps"]?.toDoubleOrNull() ?: 0.0,
+                averageSpeedMBps = speed,
                 isDualChannel = map["isDualChannel"]?.toBooleanStrictOrNull() ?: true
             )
         }
@@ -141,19 +188,21 @@ data class DownloadHistoryItem(
             return items
         }
 
-        private fun parseJsonObject(str: String): Map<String, String>? {
+        private fun parseJsonObject(str: String): Map<String, String?>? {
             val trimmed = str.trim()
             if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null
-            val result = mutableMapOf<String, String>()
+            val result = mutableMapOf<String, String?>()
             val regex = Regex(""""([^"\\]*(?:\\.[^"\\]*)*)"\s*:\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|([^,\r\n}]+))""")
             for (match in regex.findAll(trimmed)) {
                 val key = unescape(match.groupValues[1])
-                val strVal = match.groups[2]?.value
-                val rawVal = match.groups[3]?.value
-                val value = if (strVal != null) {
-                    unescape(strVal)
+                val strGroup = match.groups[2]
+                val rawVal = match.groups[3]?.value?.trim()
+                val value: String? = if (strGroup != null) {
+                    unescape(strGroup.value)
+                } else if (rawVal == null || rawVal == "null") {
+                    null
                 } else {
-                    rawVal?.trim() ?: ""
+                    rawVal
                 }
                 result[key] = value
             }

@@ -2,6 +2,7 @@ package com.dualboost.downloader.ui
 
 import com.dualboost.downloader.data.DownloadState
 import com.dualboost.downloader.engine.DualDownloaderEngine
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Explicit clipboard suggestion state replacing paired `hasClipboardContent: Boolean`
@@ -129,15 +130,16 @@ sealed class PrimaryActionUiState(
     companion object {
         fun resolve(state: DownloadState, rawInput: String): PrimaryActionUiState {
             val trimmed = rawInput.trim()
-            val isValidHttp = trimmed.startsWith("http://", ignoreCase = true) ||
-                trimmed.startsWith("https://", ignoreCase = true)
+            val parsed = runCatching { trimmed.toHttpUrlOrNull() }.getOrNull()
+            // Match app security policy (usesCleartextTraffic=false): accept valid HTTPS URLs only
+            val isValidHttps = parsed != null && parsed.scheme.equals("https", ignoreCase = true)
 
             return when (state) {
                 is DownloadState.Probing -> Probing
                 is DownloadState.Downloading -> Downloading
                 is DownloadState.Paused -> {
                     val matchesPausedUrl = state.url.isBlank() || trimmed.equals(state.url.trim(), ignoreCase = false)
-                    if (!isValidHttp) {
+                    if (!isValidHttps) {
                         DisabledInvalidUrl(isResume = matchesPausedUrl)
                     } else if (matchesPausedUrl) {
                         ReadyToResume(trimmed)
@@ -146,7 +148,7 @@ sealed class PrimaryActionUiState(
                     }
                 }
                 else -> {
-                    if (isValidHttp) ReadyToBoost(trimmed) else DisabledInvalidUrl(isResume = false)
+                    if (isValidHttps) ReadyToBoost(trimmed) else DisabledInvalidUrl(isResume = false)
                 }
             }
         }

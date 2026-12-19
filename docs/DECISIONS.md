@@ -2305,6 +2305,49 @@ A follow-up full-codebase audit after ADR-058 identified remaining pre-1.5.0 pat
 - **Consistency**: Zero pre-1.5.0 `LinearProgressIndicator`, `Toast.makeText`, `RoundedCornerShape`, `.sp`, `.scale()`, or manual `FontWeight` overrides remain anywhere in `app/src`.
 - **Verification**: Verified with `.\gradlew.bat test lint assembleRelease connectedAndroidTest` — `425/425` unit tests across `73` suites, `13/13` Pixel 9 instrumentation tests (`MainComposeUiTest`), `lint` (`0` errors, `0` warnings), and R8 `app-release.apk` (`1,932,333` bytes) installed and launched cleanly (`PID=15103`).
 
+---
+
+## ADR-061: Full-Codebase TDD Bug, Security & Concurrency Hardening (Seams 1–7)
+
+### Date
+2026-12-19
+
+### Status
+Accepted
+
+### Context
+A comprehensive full-codebase audit across engine, circuit breaker, resume, security, Cloud Slicer Worker, queue, repositories, networking, foreground service, social resolver, sniffer, config models, ViewModel, UI, and manifest identified P0/P1/P2 bugs, security flaws, concurrency races, and edge cases. Following user approval of 7 public seams and strict TDD red-before-green vertical slices (retaining the ADR-051 minimalist UI), every verified issue was reproduced with a failing behavioral test before applying the minimal fix.
+
+### Decision
+1. **Seam 1 & 2 — Engine, Circuit Breaker & Resume Hardening**:
+   - Cleared `isCloudSlicerActive` and blocked forwarding `X-Slicer-Key` to raw third-party origins during single-stream fallback and after Stage 2 desktop direct unlocks; added origin-matching guard inside `executeSingleStreamDownload`.
+   - Fixed `executeProbeSequence` dropping `desktopLength` when ranges failed, and ensured `executeSingleStreamDownload` emits `Downloading` before `Completed` so fast/unknown-length transfers never stall in `Probing`.
+   - Rejected `chunkSize <= 0` in `ResumeDecision.evaluate` (`ResumeInvalidationReason.INVALID_METADATA`) and `readMetaInfo`; bounds-checked `completedChunks`, required physical file existence on `restoreIncompleteDownload`, fixed `isCustomUserAgent` for desktop-spoofed restores, and checked `publicDir`.
+   - Fixed `DualInterfaceCircuitBreaker` (`@Synchronized`, redundant failure backoff inflation, resetting `recoveryCycles` on success, `attemptCoordinatedRecoveryIfStillTripped`, preserving last known availability in snapshots and fixing `BothHealthy` when an interface is unavailable).
+   - Made `DownloadChunk.transitionTo` `@Synchronized` (preventing double-claim into `DOWNLOADING`), guarded reversed `totalBytes`, tightened `DownloadStateValidator` regressions, fixed `hedgeStragglerTail` (slicer URL/key, `Content-Range`, offset-0 magic bytes, non-double-counted bytes, no rollback of hedged `COMPLETED` chunks), accumulated 4-byte magic probe across tiny `< 4`-byte reads, added RFC 5987 `filename*=` decoding preserving `+`, removed blocking `InetAddress.getByName` on caller thread, widened cleanup roots for fallback app dirs, used `AtomicReference` speeds, fixed resumed `avgSpeed` session delta, and cleaned orphaned `IS_PENDING` MediaStore rows on error.
+2. **Seam 5 — Security, CrashVault & Cloud Slicer Worker**:
+   - Hardened `cloud-slicer/worker.js` (and synced `SlicerPreferences.WORKER_SCRIPT_SOURCE`): auth check runs *before* URL parsing/DoH lookups, generic `500` error, HTTP method whitelist (`GET`/`HEAD`/`OPTIONS`), strict single-range validation, multicast IPv4 (`224.0.0.0/4`) & full 8-word IPv6 expansion (blocking IPv4-compatible, Teredo, discard, multicast, local NAT64), fail-closed DoH on partial HTTP errors or `Status != 0`, no fabricated `Accept-Ranges: bytes`, redirect body cancellation, and `502` CORS JSON on upstream throws. Verified via executable Node.js suite (`cloud-slicer/worker.test.mjs`).
+   - Removed hardcoded fallback secret from `SlicerPreferences.kt`, switched legacy credential migrations in `SlicerPreferences` & `SecurityPreferences` to synchronous `.commit()` before wiping plaintext stores, escaped `BuildConfig` strings & checked `keytool` exit code in `app/build.gradle.kts`.
+   - Hardened `ThreatDetectionEngine` (unencoded URLs, checking both `filename*=` and legacy `filename=`, case-insensitive headers, trailing dots/spaces, `dex\n`, `#!`, empty/spanned ZIP, `.bin` magic checks), `CrashVault` (scheme-wide URL/userinfo/query/fragment & header redaction, synchronized 256 KB size cap), `CloudThreatScanner` (encoded key, full control-char JSON escaping, short 3s timeouts, cancellable OkHttp call), and `RootDetector` (empty `PATH` entries, word-boundary regex so `libsurfaceflinger.so` cannot false-positive on `libsu`).
+3. **Seam 3 — Queue, Repositories & Data Models**:
+   - Fixed single-pass JSON `unescape`/`escape`, non-finite float/double sanitization, `"null"` literal vs string distinction, and empty `{}` rejection in `DownloadHistoryItem` and `QueueItem`.
+   - Updated `DownloadQueueRepository` (dedup active/paused URLs, periodic progress persistence, `PAUSED -> COMPLETED/THREAT_DETECTED`, safe unique-temp atomic writes) and `DownloadHistoryRepository` (synchronized state mutations, timestamp sort, explicit deny-list blocking `noBackupFilesDir`/`cacheDir`/state files, content URI authority validation).
+   - Fixed `QueueCoordinator` (`collect` instead of `collectLatest`, URL mismatch guard, non-preempting `startQueue`, reusable `stop()`, clamped `maxConcurrentDownloads` to single engine `1`).
+   - Fixed `DownloadRepository` (atomic `MutableStateFlow.update` live `cellularGeneration` tracking without racing `resetCellularModeToDefault`, atomic cancellable `testWorkerConnectivity`, forwarding `EXTRA_TARGET_DIR`/`EXTRA_FILE_NAME` to service) and `formatSpeed`/`formatSpeedComponents` (`0.9999` → `1.0 MB/s`, `NaN`/`Infinity` → `0.0 MB/s`) + `DownloadChannelMode.resolve`.
+4. **Seam 4 — Network Manager & Foreground Service**:
+   - Removed stale single-label `*.workers.dev` `CertificatePinner` (relying on Android system CA store + `MODERN_TLS`), synchronized `networkLock` across `applyTimeoutConfig`/`onAvailable`/`onLost`, marked interface unavailable *before* resetting client, filtered `onCapabilitiesChanged` to active network, enforced availability checks under VPN, ref-counted `acquireCellularKeepAlive`/`releaseCellularKeepAlive`, fixed `NetworkTopology` (`VPN_SINGLE_CHANNEL`, `DISCONNECTED` with no radios under VPN, `ROAMING_SAFEGUARD` taking precedence), and reset telemetry on `stopListening()`.
+   - Hardened `DownloadForegroundService` (`startForeground()` before `stopSelf()` on blank URL/discard, `awaitingStartTransition` guard against stale replayed `Paused`, forwarding `EXTRA_TARGET_DIR`/`EXTRA_FILE_NAME`, safe `try/catch` around `startForeground`/`WakeLock.acquire`, foreground `Discard` PendingIntent on API 26+, persistent paused notification on `onTimeout`).
+5. **Seam 6 — Social Resolver, Detector, Sniffer & Configs**:
+   - Updated `SocialMediaResolver` to prefer muxed `formatStreams` over silent video-only `adaptiveFormats` (keeping `adaptiveFormats` fallback), single-pass `\u0026` JSON unescape, string-aware bracket counting, whitespace-tolerant Cobalt error/scheme guards, capped directory parsing, cancellable OkHttp calls, redacted error messages, and `og:video:secure_url` + HTML entity decoding.
+   - Updated `SocialMediaDetector` (HTTPS-only, fragment-safe `cleanUrl`, preserving YouTube `t=`), `MediaSnifferEngine` (path traversal & `+` fix, targeted ad keywords avoiding `banner`/`telemetry` false positives, URL-only dedup, case-insensitive headers, blank `mimeType` fallthrough, `data:`/`blob:` rejection, 200-item cap), `UserAgentConfig` (CRLF/non-ASCII stripping, macOS/Linux desktop fast-track, preserving custom Windows NT UA), `TimeoutConfig` (bounds clamping), and `StorageDestination` (`relativePath` canonical containment).
+6. **Seam 7 — ViewModel, UI & Manifest**:
+   - Updated `PrimaryActionUiState.resolve()` to validate strict HTTPS via `toHttpUrlOrNull()`, fixed `cleanDisplayName()` (`+` preservation, removed `_20` mangling), extracted punctuation-safe `extractHttpUrl()`, stopped `onUrlChanged()` from interrupting typing with `SocialMediaModalSheet` (moved trigger to `onLinkReceived()` for paste/share), remembered `wasEnqueue` on retry, auto-started queue + snackbar message on `enqueueSocialDownload()`, added `android:launchMode="singleTop"`, added `values-night/themes.xml`, requested `WRITE_EXTERNAL_STORAGE` on API 26–29, replaced `file://` fallback in `openFileInFilesApp()`, fixed duplicate `ThreatDetected` controls, clamped `Downloading.progressPercentage`, removed duplicate byte readout, dynamic buffering threshold & saved folder label, fixed TalkBack duplicate `Switch`/`RadioButton`, fixed M3 container pairings, updated `SocialMediaModalSheet` (`verticalScroll`, Cancel button, URL-keyed quality, `M4A / MP3` label), and fixed `MainComposeUiTest` (`0.10f` instead of `10f`).
+
+### Consequences
+- **Verification**: `464/464` JVM unit tests passing across `79` suites (0 failures, 0 skipped), `7/7` Node.js tests passing on `cloud-slicer/worker.test.mjs`, `compileDebugAndroidTestKotlin` passing, `lint` passing (`0` errors, `67` advisory warnings such as `UseKtx`/`NewerVersionAvailable`/`ApplySharedPref`), and R8-minified `app-release.apk` (`1,948,945` bytes) assembled cleanly.
+- **External Redeployment Required**: Redeploy `cloud-slicer/worker.js` to Cloudflare Workers so the auth-first and hardened SSRF protections take effect on the live edge endpoint.
+- **Note**: Synchronous completion SHA-256 remains intentionally bypassed per `PRD.md` line 49 to preserve instant completion on multi-gigabyte files. No physical Pixel 9 device was connected during this session for `connectedAndroidTest` / `adb install`.
+
 
 
 

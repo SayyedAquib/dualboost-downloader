@@ -153,8 +153,8 @@ class DualDownloaderEngine(
         }
     }
 
-    private fun setProbingState(stage: ProbeStage, message: String = stage.displayMessage) {
-        if (_enginePhase.value == EnginePhase.EXECUTING) {
+    private fun setProbingState(stage: ProbeStage, message: String = stage.displayMessage, generation: Long? = null) {
+        if ((generation == null || sessionGeneration.get() == generation) && _enginePhase.value == EnginePhase.EXECUTING) {
             setDownloadState(DownloadState.Probing(message = message, stage = stage))
         }
     }
@@ -266,8 +266,13 @@ class DualDownloaderEngine(
     ) {
         val config = configOverride ?: this.userAgentConfig
         if (isDesktop || config.isDesktopFastTrack()) {
+            val resolvedDesktopUa = if (!isDesktop && config.preset == UserAgentPreset.CUSTOM) {
+                explicitUserAgent ?: config.resolveUserAgentString()
+            } else {
+                UserAgentConfig.DESKTOP_UA
+            }
             builder
-                .header("User-Agent", UserAgentConfig.DESKTOP_UA)
+                .header("User-Agent", resolvedDesktopUa)
                 .header("Sec-CH-UA", "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"")
                 .header("Sec-CH-UA-Mobile", "?0")
                 .header("Sec-CH-UA-Platform", "\"Windows\"")
@@ -447,14 +452,15 @@ class DualDownloaderEngine(
 
             val savedUrl = metaMap["url"] ?: return null
             val savedTotal = metaMap["totalLength"]?.toLongOrNull() ?: return null
+            val savedChunkSize = metaMap["chunkSize"]?.toLongOrNull() ?: (4 * 1024 * 1024L)
+            if (savedChunkSize <= 0L) return null
             val chunksStr = metaMap["completedChunks"] ?: ""
             val completed = if (chunksStr.isNotBlank()) {
-                chunksStr.split(",").mapNotNull { it.trim().toIntOrNull() }.toSet()
+                chunksStr.split(",").mapNotNull { it.trim().toIntOrNull() }.filter { it >= 0 }.toSet()
             } else emptySet()
 
             val isDesktop = metaMap["isDesktopSpoofed"]?.toBoolean() ?: false
             val isSlicer = metaMap["isCloudSlicerActive"]?.toBoolean() ?: false
-            val savedChunkSize = metaMap["chunkSize"]?.toLongOrNull() ?: (4 * 1024 * 1024L)
             val savedUserAgent = metaMap["userAgent"]
 
             MetaInfo(
@@ -548,29 +554,28 @@ class DualDownloaderEngine(
             val metaInfo = readMetaInfo(latestMeta) ?: return false
 
             val fileName = latestMeta.name.removeSuffix(".dualboost_meta")
-            val targetFile = if (File(targetDir, fileName).exists()) {
-                File(targetDir, fileName)
-            } else {
-                val appDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                if (appDir != null && File(appDir, fileName).exists()) {
-                    File(appDir, fileName)
-                } else {
-                    File(targetDir, fileName)
-                }
-            }
+            val appDownloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            val targetFile = listOfNotNull(targetDir, appDownloadsDir, publicDir)
+                .map { File(it, fileName) }
+                .firstOrNull { it.exists() } ?: return false
             val totalBytes = metaInfo.totalLength
             val cSize = metaInfo.chunkSize
+            if (cSize <= 0L) return false
+            val chunkCount = if (totalBytes > 0L) ((totalBytes + cSize - 1) / cSize).toInt() else 0
 
-            val completedBytes = metaInfo.completedChunks.sumOf { chunkIndex ->
-                val start = chunkIndex * cSize
-                val end = min(start + cSize - 1, totalBytes - 1)
-                max(0L, (end - start) + 1)
-            }
-            val progress = if (totalBytes > 0) completedBytes.toFloat() / totalBytes.toFloat() else 0f
+            val completedBytes = metaInfo.completedChunks
+                .filter { it >= 0 && (chunkCount == 0 || it < chunkCount) }
+                .sumOf { chunkIndex ->
+                    val start = chunkIndex.toLong() * cSize
+                    val end = min(start + cSize - 1, totalBytes - 1)
+                    max(0L, (end - start) + 1)
+                }
+            val progress = if (totalBytes > 0) (completedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 
             currentOutputFile = targetFile
             currentUrl = metaInfo.url
 
+            val nativeUa = UserAgentConfig.buildNativeUserAgent(Build.MODEL ?: "Pixel 9", Build.VERSION.RELEASE ?: "15")
             transitionEnginePhase(EnginePhase.PAUSED, "restoreIncompleteDownload")
             setDownloadState(
                 DownloadState.Paused(
@@ -582,7 +587,7 @@ class DualDownloaderEngine(
                     url = metaInfo.url,
                     isDesktopSpoofed = metaInfo.isDesktopSpoofed,
                     isCloudSlicerActive = metaInfo.isCloudSlicerActive,
-                    isCustomUserAgent = (!metaInfo.userAgent.isNullOrBlank() && metaInfo.userAgent != UserAgentConfig.buildNativeUserAgent(Build.MODEL ?: "Pixel 9", Build.VERSION.RELEASE ?: "15")),
+                    isCustomUserAgent = (!metaInfo.isDesktopSpoofed && !metaInfo.userAgent.isNullOrBlank() && metaInfo.userAgent != nativeUa),
                     timeoutBadge = timeoutConfig.getBadgeLabel()
                 )
             )
@@ -628,16 +633,27 @@ class DualDownloaderEngine(
         val rawTrimmed = url.trim()
         val parsedHttpUrl = runCatching { rawTrimmed.toHttpUrlOrNull() }.getOrNull()
         val host = parsedHttpUrl?.host?.lowercase(Locale.ROOT)
-        val isLoopbackOrLocal = host == "localhost" || host == "127.0.0.1" || host == "::1" || host?.endsWith(".local") == true || runCatching { java.net.InetAddress.getByName(host).isLoopbackAddress }.getOrDefault(false)
-        val sanitizedUrl = if (rawTrimmed.startsWith("http://", ignoreCase = true) && !isLoopbackOrLocal) {
+        // Avoid blocking InetAddress.getByName DNS on the caller thread; only check literal loopback hosts synchronously.
+        val isLoopbackOrLocal = host != null && (
+            host == "localhost" ||
+                host == "127.0.0.1" ||
+                host == "::1" ||
+                host.startsWith("127.") ||
+                host.endsWith(".local")
+            )
+        val sanitizedUrl = if (host != null && rawTrimmed.startsWith("http://", ignoreCase = true) && !isLoopbackOrLocal) {
             rawTrimmed.replaceFirst("http://", "https://", ignoreCase = true)
         } else {
             rawTrimmed
         }
 
         val previousState = _downloadState.value
-        if (previousState is DownloadState.Downloading && currentUrl == sanitizedUrl && _enginePhase.value == EnginePhase.EXECUTING) return
+        if ((previousState is DownloadState.Downloading || previousState is DownloadState.Probing || previousState is DownloadState.AutoRecovering) &&
+            currentUrl == sanitizedUrl &&
+            _enginePhase.value == EnginePhase.EXECUTING
+        ) return
 
+        currentUrl = sanitizedUrl
         val myGeneration = sessionGeneration.incrementAndGet()
         val effectiveTimeout = timeoutConfig ?: this.timeoutConfig
         workerExecutionCounts.clear()
@@ -762,6 +778,28 @@ class DualDownloaderEngine(
         discardDownloadInternal(targetDir, fileName, incrementGeneration = true)
     }
 
+    private fun getApprovedCleanupRoots(targetDir: File): List<File> {
+        return listOfNotNull(
+            targetDir,
+            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+            context.filesDir
+        )
+    }
+
+    private fun deleteFileAndMetaIfSafe(file: File, safeRoots: List<File>, fallbackDir: File) {
+        if (safeRoots.any { isSafeDownloadFile(file, it) }) {
+            if (file.exists()) file.delete()
+            val meta = getMetaFile(file.parentFile ?: fallbackDir, file.name)
+            if (meta.exists()) meta.delete()
+            val tmp = File(meta.parentFile ?: (file.parentFile ?: fallbackDir), "${meta.name}.tmp")
+            if (tmp.exists()) tmp.delete()
+            val internalMeta = File(getInternalMetaDir(), "${file.name}.dualboost_meta")
+            if (internalMeta.exists()) internalMeta.delete()
+            val internalTmp = File(getInternalMetaDir(), "${file.name}.dualboost_meta.tmp")
+            if (internalTmp.exists()) internalTmp.delete()
+        }
+    }
+
     private fun discardDownloadInternal(targetDir: File, fileName: String?, incrementGeneration: Boolean) {
         if (incrementGeneration) {
             sessionGeneration.incrementAndGet()
@@ -773,33 +811,16 @@ class DualDownloaderEngine(
         }
         activeCalls.clear()
 
+        val safeRoots = getApprovedCleanupRoots(targetDir)
         val target = currentOutputFile ?: if (fileName != null) File(targetDir, fileName) else null
         try {
             target?.let { file ->
-                if (isSafeDownloadFile(file, targetDir)) {
-                    if (file.exists()) file.delete()
-                    val meta = getMetaFile(file.parentFile ?: targetDir, file.name)
-                    if (meta.exists()) meta.delete()
-                    val tmp = File(meta.parentFile ?: (file.parentFile ?: targetDir), "${meta.name}.tmp")
-                    if (tmp.exists()) tmp.delete()
-                    val internalMeta = File(getInternalMetaDir(), "${file.name}.dualboost_meta")
-                    if (internalMeta.exists()) internalMeta.delete()
-                    val internalTmp = File(getInternalMetaDir(), "${file.name}.dualboost_meta.tmp")
-                    if (internalTmp.exists()) internalTmp.delete()
-                }
+                deleteFileAndMetaIfSafe(file, safeRoots, targetDir)
             }
             if (fileName != null) {
-                val orphan = File(targetDir, fileName)
-                if (isSafeDownloadFile(orphan, targetDir)) {
-                    if (orphan.exists()) orphan.delete()
-                    val meta = getMetaFile(targetDir, fileName)
-                    if (meta.exists()) meta.delete()
-                    val tmp = File(meta.parentFile ?: targetDir, "${meta.name}.tmp")
-                    if (tmp.exists()) tmp.delete()
-                    val internalMeta = File(getInternalMetaDir(), "$fileName.dualboost_meta")
-                    if (internalMeta.exists()) internalMeta.delete()
-                    val internalTmp = File(getInternalMetaDir(), "$fileName.dualboost_meta.tmp")
-                    if (internalTmp.exists()) internalTmp.delete()
+                for (root in safeRoots) {
+                    val orphan = File(root, fileName)
+                    deleteFileAndMetaIfSafe(orphan, listOf(root), root)
                 }
             }
         } catch (e: Exception) {
@@ -872,10 +893,11 @@ class DualDownloaderEngine(
         initialFileName: String,
         targetDir: File,
         activeUserAgentConfig: UserAgentConfig,
-        shouldInspectThreats: Boolean
+        shouldInspectThreats: Boolean,
+        generation: Long? = null
     ): ProbeResult {
         var currentStage = ProbeStage.INITIAL_HEAD
-        setProbingState(currentStage)
+        setProbingState(currentStage, generation = generation)
 
         var contentLength: Long = -1L
         var supportsRanges = false
@@ -915,7 +937,7 @@ class DualDownloaderEngine(
             }
             currentStage = next
             if (!next.isTerminal) {
-                setProbingState(next)
+                setProbingState(next, generation = generation)
             }
             return next
         }
@@ -1096,7 +1118,11 @@ class DualDownloaderEngine(
                 supportsRanges = true
                 contentLength = desktopLength
                 isDesktopSpoofed = true
+                isCloudSlicerActive = false
+                effectiveUrl = url
                 effectiveUserAgent = UserAgentConfig.DESKTOP_UA
+            } else if (contentLength <= 0 && desktopLength > 0) {
+                contentLength = desktopLength
             }
         }
 
@@ -1211,11 +1237,14 @@ class DualDownloaderEngine(
         if (shouldInspectThreats) {
             val preFlightAssessment = threatEngine.inspectUrlAndHeaders(url, emptyMap(), userReportedName = fileName)
             if (preFlightAssessment.isThreat) {
-                setDownloadState(DownloadState.ThreatDetected(preFlightAssessment, url, fileName))
+                if (sessionGeneration.get() == generation) {
+                    setDownloadState(DownloadState.ThreatDetected(preFlightAssessment, url, fileName))
+                }
                 return
             }
             if (cloudScanner != null) {
                 val cloudAssessment = cloudScanner.checkUrlReputation(url)
+                if (sessionGeneration.get() != generation) return
                 if (cloudAssessment.isThreat) {
                     setDownloadState(DownloadState.ThreatDetected(cloudAssessment, url, fileName))
                     return
@@ -1228,7 +1257,8 @@ class DualDownloaderEngine(
             initialFileName = fileName,
             targetDir = targetDir,
             activeUserAgentConfig = activeUserAgentConfig,
-            shouldInspectThreats = shouldInspectThreats
+            shouldInspectThreats = shouldInspectThreats,
+            generation = generation
         )
 
         if (_enginePhase.value != EnginePhase.EXECUTING || sessionGeneration.get() != generation) return
@@ -1261,7 +1291,8 @@ class DualDownloaderEngine(
 
         if (!supportsRanges || contentLength <= 0) {
             Log.w(TAG, "Server lacks range support or length is unknown. Falling back to single-stream download.")
-            executeSingleStreamDownload(generation, url, outputFile, contentLength, isDesktopSpoofed, isCloudSlicerActive, shouldInspectThreats, activeUserAgentConfig, effectiveUserAgent, activeTimeoutConfig, cachedSlicerSecret)
+            // Direct single-stream fallback hits raw origin url, never the slicer: clear slicer flag & key
+            executeSingleStreamDownload(generation, url, outputFile, contentLength, isDesktopSpoofed, isCloudSlicerActive = false, shouldInspectThreats, activeUserAgentConfig, effectiveUserAgent, activeTimeoutConfig, "")
             return
         }
 
@@ -1393,12 +1424,12 @@ class DualDownloaderEngine(
         val circuitBreaker = DualInterfaceCircuitBreaker()
         _circuitBreakerSnapshot.value = circuitBreaker.snapshot.value
 
-        // Speed calculation meters
+        // Speed calculation meters (atomic refs for safe cross-thread visibility between monitorJob and workers)
         var lastWifiBytes = 0L
         var lastCellularBytes = 0L
         var lastSampleTime = System.currentTimeMillis()
-        var wifiSpeedMBps = 0.0
-        var cellularSpeedMBps = 0.0
+        val wifiSpeedMBpsRef = java.util.concurrent.atomic.AtomicReference(0.0)
+        val cellularSpeedMBpsRef = java.util.concurrent.atomic.AtomicReference(0.0)
 
         // Use coroutineScope so all workers & monitor are direct children of downloadJob
         coroutineScope {
@@ -1412,16 +1443,18 @@ class DualDownloaderEngine(
                     val currentWifi = wifiDownloadedBytes.get()
                     val currentCell = cellularDownloadedBytes.get()
 
-                    wifiSpeedMBps = (currentWifi - lastWifiBytes).toDouble() / (deltaSec * (1024.0 * 1024.0))
-                    cellularSpeedMBps = (currentCell - lastCellularBytes).toDouble() / (deltaSec * (1024.0 * 1024.0))
+                    val wifiSpd = (currentWifi - lastWifiBytes).toDouble() / (deltaSec * (1024.0 * 1024.0))
+                    val cellSpd = (currentCell - lastCellularBytes).toDouble() / (deltaSec * (1024.0 * 1024.0))
+                    wifiSpeedMBpsRef.set(wifiSpd)
+                    cellularSpeedMBpsRef.set(cellSpd)
 
                     lastWifiBytes = currentWifi
                     lastCellularBytes = currentCell
                     lastSampleTime = now
 
                     val downloaded = totalDownloadedBytes.get()
-                    val progress = if (contentLength > 0) downloaded.toFloat() / contentLength.toFloat() else 0f
-                    val totalSpeed = max(0.0, wifiSpeedMBps + cellularSpeedMBps)
+                    val progress = if (contentLength > 0) (downloaded.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f) else 0f
+                    val totalSpeed = max(0.0, wifiSpd + cellSpd)
                     val etaSeconds = if (contentLength > 0 && totalSpeed > 0.05) {
                         val remainingBytes = max(0L, contentLength - downloaded)
                         (remainingBytes / (totalSpeed * 1024.0 * 1024.0)).toLong()
@@ -1450,8 +1483,8 @@ class DualDownloaderEngine(
                             downloadedBytes = downloaded,
                             wifiDownloadedBytes = currentWifi,
                             cellularDownloadedBytes = currentCell,
-                            wifiSpeedMBps = max(0.0, wifiSpeedMBps),
-                            cellularSpeedMBps = max(0.0, cellularSpeedMBps),
+                            wifiSpeedMBps = max(0.0, wifiSpd),
+                            cellularSpeedMBps = max(0.0, cellSpd),
                             totalSpeedMBps = totalSpeed,
                             progressPercentage = progress,
                             supportsRanges = true,
@@ -1487,9 +1520,21 @@ class DualDownloaderEngine(
                 if (expectedTailBytes <= 0 || straggler.status != ChunkStatus.DOWNLOADING) return
 
                 try {
-                    val request = buildRequest(url, isDesktop = isDesktopSpoofed, explicitUserAgent = if (!isDesktopSpoofed) effectiveUserAgent else null)
-                        .addHeader("Range", "bytes=$tailStart-$tailEnd")
-                        .build()
+                    val request = if (isCloudSlicerActive) {
+                        Request.Builder()
+                            .url(effectiveUrl)
+                            .header("Range", "bytes=$tailStart-$tailEnd")
+                            .apply {
+                                if (cachedSlicerSecret.isNotBlank()) {
+                                    header("X-Slicer-Key", cachedSlicerSecret)
+                                }
+                            }
+                            .build()
+                    } else {
+                        buildRequest(url, isDesktop = isDesktopSpoofed, explicitUserAgent = if (!isDesktopSpoofed) effectiveUserAgent else null)
+                            .addHeader("Range", "bytes=$tailStart-$tailEnd")
+                            .build()
+                    }
 
                     val call = client.newCall(request)
                     if (!registerActiveCall(call)) return
@@ -1497,9 +1542,16 @@ class DualDownloaderEngine(
                     try {
                         call.execute().use { response ->
                             if (response.code == 206 || (response.code == 200 && tailStart == 0L)) {
+                                if (response.code == 206) {
+                                    val cr = response.header("Content-Range")
+                                    if (cr == null || !cr.startsWith("bytes $tailStart-")) return
+                                }
                                 val body = response.body ?: return
                                 val inputStream = body.byteStream()
                                 val buffer = ByteArray(64 * 1024)
+                                val magicProbe = ByteArray(4)
+                                var magicProbeLen = 0
+                                var magicChecked = false
                                 var bytesRead: Int
                                 var streamOffset = tailStart
                                 var tailBytesReceived = 0L
@@ -1511,27 +1563,50 @@ class DualDownloaderEngine(
                                     bytesRead = inputStream.read(buffer, 0, toRead)
                                     if (bytesRead == -1) break
 
-                                    fileWriteMutex.withLock {
-                                        sharedRandomAccessFile.seek(streamOffset)
-                                        sharedRandomAccessFile.write(buffer, 0, bytesRead)
+                                    if (tailStart == 0L && !magicChecked && shouldInspectThreats) {
+                                        val needed = 4 - magicProbeLen
+                                        val toCopy = min(needed, bytesRead)
+                                        System.arraycopy(buffer, 0, magicProbe, magicProbeLen, toCopy)
+                                        magicProbeLen += toCopy
+                                        if (magicProbeLen == 4) {
+                                            magicChecked = true
+                                            val ext = fileName.substringAfterLast('.', "")
+                                            val magicAssessment = threatEngine.inspectMagicBytes(magicProbe, ext)
+                                            if (magicAssessment.isThreat) {
+                                                throw ThreatDetectedException(magicAssessment, url, fileName)
+                                            }
+                                        }
                                     }
+
+                                    fileWriteMutex.withLock {
+                                        if (straggler.status == ChunkStatus.DOWNLOADING) {
+                                            sharedRandomAccessFile.seek(streamOffset)
+                                            sharedRandomAccessFile.write(buffer, 0, bytesRead)
+                                        }
+                                    }
+                                    val prevHighWater = straggler.startByte + straggler.downloadedBytes
                                     streamOffset += bytesRead
                                     tailBytesReceived += bytesRead
-                                    totalDownloadedBytes.addAndGet(bytesRead.toLong())
-
-                                    if (interfaceType == NetworkInterfaceType.WIFI) {
-                                        wifiDownloadedBytes.addAndGet(bytesRead.toLong())
-                                    } else {
-                                        cellularDownloadedBytes.addAndGet(bytesRead.toLong())
+                                    // Avoid double-counting bytes already recorded by the primary worker
+                                    val newContribution = (streamOffset - prevHighWater).coerceAtLeast(0L)
+                                    if (newContribution > 0L) {
+                                        totalDownloadedBytes.addAndGet(newContribution)
+                                        if (interfaceType == NetworkInterfaceType.WIFI) {
+                                            wifiDownloadedBytes.addAndGet(newContribution)
+                                        } else {
+                                            cellularDownloadedBytes.addAndGet(newContribution)
+                                        }
                                     }
                                 }
 
                                 if (tailBytesReceived == expectedTailBytes) {
                                     queueMutex.withLock {
-                                        straggler.transitionTo(ChunkStatus.COMPLETED)
-                                        straggler.downloadedBytes = straggler.totalBytes
-                                        completedIndices.add(straggler.index)
-                                        saveCompletedChunks(metaFile, url, contentLength, completedIndices, etag, lastModified, isDesktopSpoofed, isCloudSlicerActive, effectiveChunkSize, userAgent = effectiveUserAgent)
+                                        if (straggler.status != ChunkStatus.COMPLETED) {
+                                            straggler.transitionTo(ChunkStatus.COMPLETED)
+                                            straggler.downloadedBytes = straggler.totalBytes
+                                            completedIndices.add(straggler.index)
+                                            saveCompletedChunks(metaFile, url, contentLength, completedIndices, etag, lastModified, isDesktopSpoofed, isCloudSlicerActive, effectiveChunkSize, userAgent = effectiveUserAgent)
+                                        }
                                     }
                                     Log.d(TAG, "Straggler chunk ${straggler.index} rescued via speculative tail hedging on $interfaceType")
                                 }
@@ -1540,6 +1615,8 @@ class DualDownloaderEngine(
                     } finally {
                         activeCalls.remove(call)
                     }
+                } catch (e: ThreatDetectedException) {
+                    throw e
                 } catch (_: Exception) {}
             }
 
@@ -1584,17 +1661,19 @@ class DualDownloaderEngine(
                         }
                         CircuitBreakerState.RECOVERING -> {
                             var shouldBreak = false
+                            var startedRecovery = false
                             queueMutex.withLock {
                                 if (!circuitBreaker.isExhausted()) {
-                                    val cycle = circuitBreaker.attemptCoordinatedRecovery()
+                                    val cycle = circuitBreaker.attemptCoordinatedRecoveryIfStillTripped(wifiAvail, cellAvail)
                                     if (cycle != null) {
+                                        startedRecovery = true
                                         if (sessionGeneration.get() == generation && _enginePhase.value == EnginePhase.EXECUTING) {
                                             setDownloadState(DownloadState.AutoRecovering(
                                                 message = "Reconnecting networks...",
                                                 retryAttempt = cycle
                                             ))
                                         }
-                                    } else {
+                                    } else if (circuitBreaker.isExhausted()) {
                                         shouldBreak = true
                                     }
                                 } else {
@@ -1603,7 +1682,11 @@ class DualDownloaderEngine(
                             }
                             _circuitBreakerSnapshot.value = circuitBreaker.refreshSnapshot(wifiAvail, cellAvail)
                             if (shouldBreak) break
-                            delay(circuitBreaker.calculateRecoveryBackoffMs())
+                            if (startedRecovery) {
+                                delay(circuitBreaker.calculateRecoveryBackoffMs())
+                            } else {
+                                delay(100)
+                            }
                             continue
                         }
                         CircuitBreakerState.EXHAUSTED -> break
@@ -1627,7 +1710,7 @@ class DualDownloaderEngine(
                     }
 
                     if (isAutoScaleWorker) {
-                        val aggregateSpeed = wifiSpeedMBps + cellularSpeedMBps
+                        val aggregateSpeed = wifiSpeedMBpsRef.get() + cellularSpeedMBpsRef.get()
                         if (!concurrencyConfig.isAutoScaleEnabled || aggregateSpeed < 25.0 || !thermalPolicy.allowsAutoScale) {
                             val allDone = queueMutex.withLock { pendingChunks.all { it.status == ChunkStatus.COMPLETED } }
                             if (allDone) break
@@ -1637,7 +1720,7 @@ class DualDownloaderEngine(
                     }
 
                     // 3. Dynamic Contiguous Chunk Batching (Slice 2)
-                    val currentSpeed = if (interfaceType == NetworkInterfaceType.WIFI) wifiSpeedMBps else cellularSpeedMBps
+                    val currentSpeed = if (interfaceType == NetworkInterfaceType.WIFI) wifiSpeedMBpsRef.get() else cellularSpeedMBpsRef.get()
                     val speed = if (currentSpeed > 0.0) currentSpeed else initialSpeedMBps
                     val batchCount = if (circuitState == CircuitBreakerState.HALF_OPEN) 1 else calculateBatchSize(speed)
 
@@ -1714,6 +1797,9 @@ class DualDownloaderEngine(
                                     val body = response.body ?: throw IOException("Empty body for batch ${firstChunk.index}-${lastChunk.index}")
                                     val inputStream = body.byteStream()
                                     val buffer = ByteArray(64 * 1024)
+                                    val magicProbe = ByteArray(4)
+                                    var magicProbeLen = 0
+                                    var magicChecked = false
                                     var bytesRead: Int
                                     var streamOffset = batchStart
                                     var batchBytesReceived = 0L
@@ -1725,11 +1811,18 @@ class DualDownloaderEngine(
                                         bytesRead = inputStream.read(buffer, 0, toRead)
                                         if (bytesRead == -1) break
 
-                                        if (streamOffset == 0L && bytesRead >= 4 && shouldInspectThreats) {
-                                            val ext = fileName.substringAfterLast('.', "")
-                                            val magicAssessment = threatEngine.inspectMagicBytes(buffer, ext)
-                                            if (magicAssessment.isThreat) {
-                                                throw ThreatDetectedException(magicAssessment, url, fileName)
+                                        if (batchStart == 0L && !magicChecked && shouldInspectThreats) {
+                                            val needed = 4 - magicProbeLen
+                                            val toCopy = min(needed, bytesRead)
+                                            System.arraycopy(buffer, 0, magicProbe, magicProbeLen, toCopy)
+                                            magicProbeLen += toCopy
+                                            if (magicProbeLen == 4) {
+                                                magicChecked = true
+                                                val ext = fileName.substringAfterLast('.', "")
+                                                val magicAssessment = threatEngine.inspectMagicBytes(magicProbe, ext)
+                                                if (magicAssessment.isThreat) {
+                                                    throw ThreatDetectedException(magicAssessment, url, fileName)
+                                                }
                                             }
                                         }
 
@@ -1798,10 +1891,12 @@ class DualDownloaderEngine(
                             }
                             saveCompletedChunks(metaFile, url, contentLength, completedIndices, etag, lastModified, isDesktopSpoofed, isCloudSlicerActive, effectiveChunkSize, userAgent = effectiveUserAgent)
                         } else {
-                            // Return all chunks in the batch to pending queue for immediate re-dispatch
+                            // Return unfinished chunks in the batch to pending queue; never roll back chunks completed by a hedge
                             for (c in chunkBatch) {
-                                c.transitionTo(ChunkStatus.PENDING, NetworkInterfaceType.DEFAULT)
-                                c.downloadedBytes = 0L
+                                if (c.status != ChunkStatus.COMPLETED && !completedIndices.contains(c.index)) {
+                                    c.transitionTo(ChunkStatus.PENDING, NetworkInterfaceType.DEFAULT)
+                                    c.downloadedBytes = 0L
+                                }
                             }
                         }
                     }
@@ -1849,12 +1944,15 @@ class DualDownloaderEngine(
                     networkManager.isCellularAvailable.value
                 )
                 saveCompletedChunks(metaFile, url, contentLength, completedIndices, etag, lastModified, isDesktopSpoofed, isCloudSlicerActive, effectiveChunkSize, userAgent = effectiveUserAgent)
-                val completedBytes = completedIndices.sumOf { chunkIndex ->
-                    val start = chunkIndex * effectiveChunkSize
-                    val end = min(start + effectiveChunkSize - 1, contentLength - 1)
-                    max(0L, (end - start) + 1)
-                }
-                val progress = if (contentLength > 0) completedBytes.toFloat() / contentLength.toFloat() else 0f
+                val chunkCount = if (contentLength > 0 && effectiveChunkSize > 0) ((contentLength + effectiveChunkSize - 1) / effectiveChunkSize).toInt() else 0
+                val completedBytes = completedIndices
+                    .filter { it >= 0 && (chunkCount == 0 || it < chunkCount) }
+                    .sumOf { chunkIndex ->
+                        val start = chunkIndex.toLong() * effectiveChunkSize
+                        val end = min(start + effectiveChunkSize - 1, contentLength - 1)
+                        max(0L, (end - start) + 1)
+                    }
+                val progress = if (contentLength > 0) (completedBytes.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f) else 0f
                 transitionEnginePhase(EnginePhase.PAUSED, "circuitBreakerExhausted")
                 setDownloadState(DownloadState.Paused(
                     fileName = fileName,
@@ -1885,7 +1983,7 @@ class DualDownloaderEngine(
 
         try {
             if (metaFile.exists()) metaFile.delete()
-            val tmp = File(actualTargetDir, "${metaFile.name}.tmp")
+            val tmp = File(metaFile.parentFile ?: actualTargetDir, "${metaFile.name}.tmp")
             if (tmp.exists()) tmp.delete()
             val internalMeta = File(getInternalMetaDir(), "$fileName.dualboost_meta")
             if (internalMeta.exists()) internalMeta.delete()
@@ -1900,7 +1998,8 @@ class DualDownloaderEngine(
         val sha256: String? = null
         val contentUri = exportToMediaStore(outputFile, fileName)
         val elapsedSeconds = max(1L, (System.currentTimeMillis() - startTime) / 1000L)
-        val avgSpeed = if (elapsedSeconds > 0) (contentLength.toDouble() / (1024.0 * 1024.0)) / elapsedSeconds else 0.0
+        val sessionTransferredBytes = max(0L, contentLength - resumedBytes)
+        val avgSpeed = if (elapsedSeconds > 0) (sessionTransferredBytes.toDouble() / (1024.0 * 1024.0)) / elapsedSeconds else 0.0
         val isDual = cellularDownloadedBytes.get() > 0 && wifiDownloadedBytes.get() > 0
 
         val completedState = DownloadState.Completed(
@@ -1913,7 +2012,9 @@ class DualDownloaderEngine(
             averageSpeedMBps = avgSpeed,
             isDualChannel = isDual
         )
-        setDownloadState(completedState)
+        if (sessionGeneration.get() == generation) {
+            setDownloadState(completedState)
+        }
 
         try {
             historyRepository.recordDownload(
@@ -1955,7 +2056,17 @@ class DualDownloaderEngine(
         }
 
         val client = networkManager.getDefaultClient()
-        val request = if (isCloudSlicerActive) {
+        val configuredSlicerHttpUrl = if (isCloudSlicerActive) {
+            runCatching { SlicerPreferences.getSlicerUrl(context).toHttpUrlOrNull() }.getOrNull()
+        } else null
+        val targetHttpUrl = runCatching { url.toHttpUrlOrNull() }.getOrNull()
+        val isTargetingSlicer = isCloudSlicerActive &&
+            configuredSlicerHttpUrl != null &&
+            targetHttpUrl != null &&
+            targetHttpUrl.scheme == configuredSlicerHttpUrl.scheme &&
+            targetHttpUrl.host.equals(configuredSlicerHttpUrl.host, ignoreCase = true) &&
+            targetHttpUrl.port == configuredSlicerHttpUrl.port
+        val request = if (isTargetingSlicer) {
             val slicerSecret = cachedSlicerSecret.ifBlank { SlicerPreferences.getSlicerSecret(context) }
             Request.Builder()
                 .url(url)
@@ -1985,17 +2096,27 @@ class DualDownloaderEngine(
 
                 outputFile.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
+                    val magicProbe = ByteArray(4)
+                    var magicProbeLen = 0
+                    var magicChecked = false
                     var bytesRead: Int
 
                     val inputStream = body.byteStream()
                     while (inputStream.read(buffer).also { bytesRead = it } != -1) {
                         if (!currentCoroutineContext().isActive) throw CancellationException("Download cancelled")
 
-                        if (totalRead == 0L && bytesRead >= 4 && shouldInspectThreats) {
-                            val ext = outputFile.name.substringAfterLast('.', "")
-                            val magicAssessment = threatEngine.inspectMagicBytes(buffer, ext)
-                            if (magicAssessment.isThreat) {
-                                throw ThreatDetectedException(magicAssessment, url, outputFile.name)
+                        if (!magicChecked && shouldInspectThreats) {
+                            val needed = 4 - magicProbeLen
+                            val toCopy = min(needed, bytesRead)
+                            System.arraycopy(buffer, 0, magicProbe, magicProbeLen, toCopy)
+                            magicProbeLen += toCopy
+                            if (magicProbeLen == 4) {
+                                magicChecked = true
+                                val ext = outputFile.name.substringAfterLast('.', "")
+                                val magicAssessment = threatEngine.inspectMagicBytes(magicProbe, ext)
+                                if (magicAssessment.isThreat) {
+                                    throw ThreatDetectedException(magicAssessment, url, outputFile.name)
+                                }
                             }
                         }
 
@@ -2061,22 +2182,57 @@ class DualDownloaderEngine(
                     throw IOException("File length mismatch on disk: expected $totalLength bytes, found ${outputFile.length()} bytes.")
                 }
 
+                val resolvedTotalBytes = if (totalLength > 0) totalLength else totalRead
+                // Ensure Downloading state is emitted even for fast/unknown-length transfers (<300ms)
+                // so DownloadStateValidator allows transitioning cleanly to Completed.
+                if (sessionGeneration.get() == generation && _downloadState.value !is DownloadState.Downloading) {
+                    val isWifi = networkManager.isWifiAvailable.value
+                    setDownloadingStateIfActive(
+                        generation,
+                        DownloadState.Downloading(
+                            fileName = outputFile.name,
+                            totalBytes = resolvedTotalBytes,
+                            downloadedBytes = totalRead,
+                            wifiDownloadedBytes = if (isWifi) totalRead else 0L,
+                            cellularDownloadedBytes = if (isWifi) 0L else totalRead,
+                            wifiSpeedMBps = 0.0,
+                            cellularSpeedMBps = 0.0,
+                            totalSpeedMBps = 0.0,
+                            progressPercentage = if (resolvedTotalBytes > 0) 1f else 0f,
+                            supportsRanges = false,
+                            isDesktopSpoofed = isDesktopSpoofed,
+                            isCloudSlicerActive = isCloudSlicerActive,
+                            chunkSnapshots = emptyList(),
+                            estimatedSecondsRemaining = null,
+                            isSequentialMode = isVideoFile(outputFile.name),
+                            contiguousPlayableBytes = totalRead,
+                            isPlayable = false,
+                            filePath = outputFile.absolutePath,
+                            contentUriString = null,
+                            isCustomUserAgent = (activeUserAgentConfig.preset != UserAgentPreset.NATIVE && !isDesktopSpoofed),
+                            timeoutBadge = activeTimeoutConfig.getBadgeLabel()
+                        )
+                    )
+                }
+
                 val sha256: String? = null
                 val contentUri = exportToMediaStore(outputFile, outputFile.name)
                 val elapsedSeconds = max(1L, (System.currentTimeMillis() - startTime) / 1000L)
-                val avgSpeed = if (elapsedSeconds > 0 && totalLength > 0) (totalLength.toDouble() / (1024.0 * 1024.0)) / elapsedSeconds else 0.0
+                val avgSpeed = if (elapsedSeconds > 0 && resolvedTotalBytes > 0) (resolvedTotalBytes.toDouble() / (1024.0 * 1024.0)) / elapsedSeconds else 0.0
 
                 val completedState = DownloadState.Completed(
                     fileName = outputFile.name,
                     filePath = outputFile.absolutePath,
-                    totalBytes = totalLength,
+                    totalBytes = resolvedTotalBytes,
                     durationSeconds = elapsedSeconds,
                     contentUriString = contentUri?.toString(),
                     sha256Checksum = sha256,
                     averageSpeedMBps = avgSpeed,
                     isDualChannel = false
                 )
-                setDownloadState(completedState)
+                if (sessionGeneration.get() == generation) {
+                    setDownloadState(completedState)
+                }
 
                 try {
                     historyRepository.recordDownload(
@@ -2084,7 +2240,7 @@ class DualDownloaderEngine(
                             fileName = outputFile.name,
                             filePath = outputFile.absolutePath,
                             contentUriString = contentUri?.toString(),
-                            fileSize = totalLength,
+                            fileSize = resolvedTotalBytes,
                             sha256Checksum = sha256,
                             durationSeconds = elapsedSeconds,
                             averageSpeedMBps = avgSpeed,
@@ -2167,29 +2323,45 @@ class DualDownloaderEngine(
     }
 
     internal fun extractFileNameFromDisposition(disposition: String): String? {
-        val filenameTag = "filename="
-        val index = disposition.indexOf(filenameTag, ignoreCase = true)
-        if (index != -1) {
-            var raw = disposition.substring(index + filenameTag.length).trim()
-            if (raw.startsWith("\"")) {
-                val endQuote = raw.indexOf('"', 1)
-                raw = if (endQuote != -1) raw.substring(1, endQuote) else raw.substring(1)
-            } else {
-                val semi = raw.indexOf(';')
-                if (semi != -1) {
-                    raw = raw.substring(0, semi).trim()
+        // Prefer RFC 5987 filename*=charset'lang'encoded-value
+        val extRegex = Regex("filename\\*\\s*=\\s*([^;]+)", RegexOption.IGNORE_CASE)
+        val extRaw = extRegex.find(disposition)?.groupValues?.get(1)?.trim()
+        val candidateRaw: String? = if (!extRaw.isNullOrBlank()) {
+            val cleanedExt = extRaw.removeSurrounding("\"")
+            val parts = cleanedExt.split("'", limit = 3)
+            if (parts.size == 3) parts[2] else cleanedExt
+        } else {
+            val filenameTag = "filename="
+            val index = disposition.indexOf(filenameTag, ignoreCase = true)
+            if (index != -1) {
+                var raw = disposition.substring(index + filenameTag.length).trim()
+                if (raw.startsWith("\"")) {
+                    val endQuote = raw.indexOf('"', 1)
+                    raw = if (endQuote != -1) raw.substring(1, endQuote) else raw.substring(1)
+                } else {
+                    val semi = raw.indexOf(';')
+                    if (semi != -1) {
+                        raw = raw.substring(0, semi).trim()
+                    }
                 }
-            }
-            val decoded = try {
-                java.net.URLDecoder.decode(raw, "UTF-8")
-            } catch (_: Exception) {
                 raw
+            } else {
+                null
+            }
+        }
+
+        if (candidateRaw != null) {
+            val decoded = try {
+                // Preserve literal '+' signs (URLDecoder turns '+' into space)
+                java.net.URLDecoder.decode(candidateRaw.replace("+", "%2B"), "UTF-8")
+            } catch (_: Exception) {
+                candidateRaw
             }
             // Strip any directory traversal components (both / and \)
             val baseName = File(decoded).name.substringAfterLast('/').substringAfterLast('\\')
             val humanized = baseName.replace("_20", " ")
-            // Sanitize illegal filename characters
-            val clean = humanized.replace(Regex("[^a-zA-Z0-9._\\-\\s()]"), "_").trim()
+            // Sanitize illegal filename characters (preserve '+')
+            val clean = humanized.replace(Regex("[^a-zA-Z0-9._\\-+\\s()]"), "_").trim()
             return if (clean.isNotBlank() && clean != "." && clean != "..") clean else null
         }
         return null
@@ -2265,14 +2437,22 @@ class DualDownloaderEngine(
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues) ?: return null
-                resolver.openOutputStream(uri)?.use { outputStream ->
-                    sourceFile.inputStream().use { inputStream ->
-                        inputStream.copyTo(outputStream)
+                try {
+                    val out = resolver.openOutputStream(uri)
+                        ?: throw IOException("ContentResolver returned null OutputStream")
+                    out.use { outputStream ->
+                        sourceFile.inputStream().use { inputStream ->
+                            inputStream.copyTo(outputStream)
+                        }
                     }
+                    contentValues.clear()
+                    contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    resolver.update(uri, contentValues, null, null)
+                } catch (e: Exception) {
+                    // Clean up orphaned IS_PENDING MediaStore entry on failure
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw e
                 }
-                contentValues.clear()
-                contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                resolver.update(uri, contentValues, null, null)
 
                 try {
                     sourceFile.delete()

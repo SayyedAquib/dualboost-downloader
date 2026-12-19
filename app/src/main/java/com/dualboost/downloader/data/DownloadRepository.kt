@@ -8,15 +8,28 @@ import com.dualboost.downloader.engine.DualDownloaderEngine
 import com.dualboost.downloader.network.DualNetworkManager
 import com.dualboost.downloader.network.NetworkProvider
 import com.dualboost.downloader.service.DownloadForegroundService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class DownloadRepository(
     private val context: Context,
@@ -50,16 +63,20 @@ class DownloadRepository(
 
     fun updateCellularMode(mode: CellularNetworkMode) {
         cellularPreferences.setCellularMode(mode)
-        val updated = _cellularNetworkConfig.value.copy(mode = mode)
-        _cellularNetworkConfig.value = updated
-        (networkProvider ?: networkManager).applyCellularConfig(updated)
+        var updated: CellularNetworkConfig? = null
+        _cellularNetworkConfig.update { current ->
+            current.copy(mode = mode).also { updated = it }
+        }
+        updated?.let { (networkProvider ?: networkManager).applyCellularConfig(it) }
     }
 
     fun resetCellularModeToDefault() {
         cellularPreferences.resetToDefault()
-        val updated = _cellularNetworkConfig.value.copy(mode = CellularNetworkMode.AUTO)
-        _cellularNetworkConfig.value = updated
-        (networkProvider ?: networkManager).applyCellularConfig(updated)
+        var updated: CellularNetworkConfig? = null
+        _cellularNetworkConfig.update { current ->
+            current.copy(mode = CellularNetworkMode.AUTO).also { updated = it }
+        }
+        updated?.let { (networkProvider ?: networkManager).applyCellularConfig(it) }
     }
 
     val timeoutPreferences: TimeoutPreferences by lazy {
@@ -255,51 +272,76 @@ class DownloadRepository(
     val thermalStatus: StateFlow<Int> get() = (thermalStatusProviderOverride ?: downloaderEngine.thermalStatusProvider).thermalStatus
     val historyItems: StateFlow<List<DownloadHistoryItem>> get() = historyRepository.historyItems
 
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val isTestingWorker = AtomicBoolean(false)
+
     private val _workerTestStatus = MutableStateFlow<WorkerTestStatus>(WorkerTestStatus.Idle)
     val workerTestStatus: StateFlow<WorkerTestStatus> = _workerTestStatus.asStateFlow()
 
-    suspend fun testWorkerConnectivity(rawUrl: String, secretKey: String): WorkerTestStatus {
-        if (_workerTestStatus.value is WorkerTestStatus.Testing) {
+    suspend fun testWorkerConnectivity(rawUrl: String, @Suppress("UNUSED_PARAMETER") secretKey: String): WorkerTestStatus {
+        if (!isTestingWorker.compareAndSet(false, true)) {
             return _workerTestStatus.value
         }
         val cleanBase = rawUrl.trim().trimEnd('/')
         if (cleanBase.isBlank()) {
             val emptyErr = WorkerTestStatus.Error("Worker URL cannot be empty")
             _workerTestStatus.value = emptyErr
+            isTestingWorker.set(false)
             return emptyErr
         }
         _workerTestStatus.value = WorkerTestStatus.Testing
-        val result = withContext(Dispatchers.IO) {
-            try {
-                val healthUrl = if (cleanBase.endsWith("/health")) cleanBase else "$cleanBase/health"
+        try {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    val healthUrl = if (cleanBase.endsWith("/health")) cleanBase else "$cleanBase/health"
 
-                val client = networkProvider?.getDefaultClient() ?: OkHttpClient.Builder()
-                    .connectTimeout(5, TimeUnit.SECONDS)
-                    .readTimeout(5, TimeUnit.SECONDS)
-                    .build()
+                    val client = (networkProvider ?: networkManager).getDefaultClient().newBuilder()
+                        .connectTimeout(5, TimeUnit.SECONDS)
+                        .readTimeout(5, TimeUnit.SECONDS)
+                        .build()
 
-                // SEC-AUDIT M-1: Health check is an unauthenticated ping; do not expose secret in request headers
-                val request = Request.Builder().url(healthUrl).get().build()
-                client.newCall(request).execute().use { response ->
-                    if (response.isSuccessful) {
-                        val body = response.body?.string() ?: ""
-                        if (body.contains("DualBoost Cloud Slicer")) {
-                            WorkerTestStatus.Success("Worker is live and verified! Ready to slice streams.")
-                        } else {
-                            WorkerTestStatus.Success("Connected (HTTP ${response.code})")
-                        }
-                    } else if (response.code == 401) {
-                        WorkerTestStatus.Error("HTTP 401: Unauthorized. Please check Secret Key.")
-                    } else {
-                        WorkerTestStatus.Error("Worker returned HTTP ${response.code}")
+                    // SEC-AUDIT M-1: Health check is an unauthenticated ping; do not expose secret in request headers
+                    val request = Request.Builder().url(healthUrl).get().build()
+                    val call = client.newCall(request)
+                    val response = suspendCancellableCoroutine<Response> { cont ->
+                        cont.invokeOnCancellation { runCatching { call.cancel() } }
+                        call.enqueue(object : Callback {
+                            override fun onFailure(call: Call, e: IOException) {
+                                if (cont.isActive) cont.resumeWithException(e)
+                            }
+                            override fun onResponse(call: Call, response: Response) {
+                                if (cont.isActive) cont.resume(response) else response.close()
+                            }
+                        })
                     }
+                    response.use { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body?.string() ?: ""
+                            if (body.contains("DualBoost Cloud Slicer")) {
+                                WorkerTestStatus.Success("Worker is live and verified! Ready to slice streams.")
+                            } else {
+                                WorkerTestStatus.Success("Connected (HTTP ${resp.code})")
+                            }
+                        } else if (resp.code == 401) {
+                            WorkerTestStatus.Error("HTTP 401: Unauthorized on worker /health endpoint.")
+                        } else {
+                            WorkerTestStatus.Error("Worker returned HTTP ${resp.code}")
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    WorkerTestStatus.Error("Connection failed: ${e.message ?: "Unknown error"}")
                 }
-            } catch (e: Exception) {
-                WorkerTestStatus.Error("Connection failed: ${e.message ?: "Unknown error"}")
             }
+            _workerTestStatus.value = result
+            return result
+        } catch (e: CancellationException) {
+            _workerTestStatus.value = WorkerTestStatus.Idle
+            throw e
+        } finally {
+            isTestingWorker.set(false)
         }
-        _workerTestStatus.value = result
-        return result
     }
 
     fun resetWorkerTestStatus() {
@@ -336,9 +378,18 @@ class DownloadRepository(
             (networkProvider ?: networkManager).applyTimeoutConfig(_timeoutConfig.value)
         } catch (_: Exception) {}
         try {
-            val currentGen = (networkProvider ?: networkManager).cellularGeneration.value
-            _cellularNetworkConfig.value = _cellularNetworkConfig.value.copy(detectedGeneration = currentGen)
-            (networkProvider ?: networkManager).applyCellularConfig(_cellularNetworkConfig.value)
+            val provider = networkProvider ?: networkManager
+            val currentGen = provider.cellularGeneration.value
+            var initial: CellularNetworkConfig? = null
+            _cellularNetworkConfig.update { current ->
+                current.copy(detectedGeneration = currentGen).also { initial = it }
+            }
+            initial?.let { provider.applyCellularConfig(it) }
+            repoScope.launch {
+                provider.cellularGeneration.collect { gen ->
+                    _cellularNetworkConfig.update { it.copy(detectedGeneration = gen) }
+                }
+            }
         } catch (_: Exception) {}
         try {
             downloaderEngine.restoreIncompleteDownload()
@@ -373,6 +424,7 @@ class DownloadRepository(
                 val intent = Intent(context, DownloadForegroundService::class.java).apply {
                     action = DownloadForegroundService.ACTION_START_DOWNLOAD
                     putExtra(DownloadForegroundService.EXTRA_URL, url)
+                    putExtra(DownloadForegroundService.EXTRA_TARGET_DIR, targetDir.absolutePath)
                     if (forceSequentialMode != null) {
                         putExtra(DownloadForegroundService.EXTRA_FORCE_SEQUENTIAL, forceSequentialMode)
                     }
@@ -380,8 +432,8 @@ class DownloadRepository(
                 }
                 ContextCompat.startForegroundService(context, intent)
                 return
-            } catch (_: Exception) {
-                // Safe fallback in test environments or if ForegroundServiceStartNotAllowedException is thrown
+            } catch (e: Exception) {
+                Log.w("DownloadRepository", "startForegroundService failed, falling back to direct engine: ${e.message}")
             }
         }
         downloaderEngine.startDownload(url, targetDir, forceSequentialMode, allowDangerousBypass, effectiveConcurrency, effectiveChunkConfig, effectiveUserAgentConfig, effectiveTimeoutConfig)
@@ -389,25 +441,33 @@ class DownloadRepository(
 
     override fun pauseDownload() {
         downloaderEngine.pauseDownload()
-        try {
-            val intent = Intent(context, DownloadForegroundService::class.java).apply {
-                action = DownloadForegroundService.ACTION_PAUSE_DOWNLOAD
+        if (isServiceEnabled) {
+            try {
+                val intent = Intent(context, DownloadForegroundService::class.java).apply {
+                    action = DownloadForegroundService.ACTION_PAUSE_DOWNLOAD
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
+                // Safe in test environments or when service is not running
             }
-            context.startService(intent)
-        } catch (_: Exception) {
-            // Safe in test environments without Android service runner
         }
     }
 
     fun discardDownload(fileName: String? = null, targetDir: File = downloaderEngine.getDefaultDownloadDir()) {
         downloaderEngine.discardDownload(targetDir = targetDir, fileName = fileName)
-        try {
-            val intent = Intent(context, DownloadForegroundService::class.java).apply {
-                action = DownloadForegroundService.ACTION_DISCARD_DOWNLOAD
+        if (isServiceEnabled) {
+            try {
+                val intent = Intent(context, DownloadForegroundService::class.java).apply {
+                    action = DownloadForegroundService.ACTION_DISCARD_DOWNLOAD
+                    if (!fileName.isNullOrBlank()) {
+                        putExtra(DownloadForegroundService.EXTRA_FILE_NAME, fileName)
+                    }
+                    putExtra(DownloadForegroundService.EXTRA_TARGET_DIR, targetDir.absolutePath)
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
+                // Safe in test environments or when service is not running
             }
-            context.startService(intent)
-        } catch (_: Exception) {
-            // Safe in test environments without Android service runner
         }
     }
 

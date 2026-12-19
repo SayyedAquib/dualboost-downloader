@@ -128,7 +128,7 @@ class MainComposeUiTest {
                 filePath = "/storage/emulated/0/Download/test_archive.zip",
                 downloadedBytes = 15728640L,
                 totalBytes = 157286400L,
-                progressPercentage = 10f,
+                progressPercentage = 0.10f,
                 url = "https://dl.google.com/test_archive.zip"
             )
         )
@@ -146,6 +146,7 @@ class MainComposeUiTest {
         // Verify paused download card elements
         composeTestRule.onNodeWithText("Download Paused").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("test_archive.zip").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("10%").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Resume Download").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Discard").performScrollTo().assertIsDisplayed()
     }

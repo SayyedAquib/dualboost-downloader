@@ -87,7 +87,7 @@ object SecurityPreferences {
                 legacy.contains(KEY_SAFE_BROWSING_API_KEY)
         if (!hasLegacyData) return
 
-        encPrefs.edit().apply {
+        val migrated = encPrefs.edit().apply {
             // Migrate boolean toggle — only if not already set in encrypted prefs
             if (!encPrefs.contains(KEY_THREAT_GUARD_ENABLED) && legacy.contains(KEY_THREAT_GUARD_ENABLED)) {
                 putBoolean(KEY_THREAT_GUARD_ENABLED, legacy.getBoolean(KEY_THREAT_GUARD_ENABLED, true))
@@ -97,11 +97,13 @@ object SecurityPreferences {
             if (legacyKey != null && encPrefs.getString(KEY_SAFE_BROWSING_API_KEY, null) == null) {
                 putString(KEY_SAFE_BROWSING_API_KEY, legacyKey)
             }
-        }.apply()
+        }.commit()
 
-        // Permanently wipe plaintext credentials from legacy store
-        legacy.edit().clear().apply()
-        Log.d(TAG, "Migrated SecurityPreferences from plaintext to EncryptedSharedPreferences")
+        // Permanently wipe plaintext credentials only after encrypted commit succeeds
+        if (migrated) {
+            legacy.edit().clear().commit()
+            Log.d(TAG, "Migrated SecurityPreferences from plaintext to EncryptedSharedPreferences")
+        }
     }
 
     /**

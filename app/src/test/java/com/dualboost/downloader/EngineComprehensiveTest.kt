@@ -408,6 +408,7 @@ class EngineComprehensiveTest {
         val client = OkHttpClient.Builder().build()
         val engine = DualDownloaderEngine(DummyTestContext(tempDir), TestNetworkProvider(client))
 
+        File(tempDir, "test_resume.bin").writeBytes(ByteArray(16))
         val metaFile = engine.getMetaFile(tempDir, "test_resume.bin")
         engine.saveCompletedChunks(
             metaFile = metaFile,
@@ -498,6 +499,7 @@ class EngineComprehensiveTest {
         val client = OkHttpClient.Builder().build()
         val engine = DualDownloaderEngine(DummyTestContext(tempDir), TestNetworkProvider(client))
 
+        File(tempDir, "test_slicer_resume.bin").writeBytes(ByteArray(16))
         val metaFile = engine.getMetaFile(tempDir, "test_slicer_resume.bin")
         engine.saveCompletedChunks(
             metaFile = metaFile,

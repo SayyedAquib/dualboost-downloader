@@ -121,6 +121,7 @@ class ProductionHardeningResilienceTest {
         val engine = DualDownloaderEngine(DummyTestContext(tempDir), TestNetworkProvider(client))
 
         val fileName = "recovery_test.bin"
+        File(tempDir, fileName).writeBytes(ByteArray(16))
         val metaFile = engine.getMetaFile(tempDir, fileName)
         val testUrl = "https://example.com/recovery.bin"
         val totalLength = 16 * 1024 * 1024L // 16 MB -> 4 chunks (each 4 MB)
