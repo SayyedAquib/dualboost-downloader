@@ -4,7 +4,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Clean, crisp white background matching Google Pixel system apps -->
+    <!-- Friendly crisp white base matching first-party Google Pixel apps -->
     <path
         android:fillColor="#FFFFFF"
         android:pathData="M0,0h108v108h-108z" />

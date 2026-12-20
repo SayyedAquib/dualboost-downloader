@@ -5,6 +5,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,12 +16,14 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dualboost.downloader.social.MediaQuality
 import com.dualboost.downloader.social.SocialIntakeState
 import com.dualboost.downloader.social.SocialPlatform
 import com.dualboost.downloader.ui.theme.DualBoostIcons
+import com.dualboost.downloader.ui.theme.DualBoostSurfaces
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -46,7 +49,7 @@ fun SocialMediaModalSheet(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
         ),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = DualBoostSurfaces.sheet(),
         shape = BottomSheetDefaults.ExpandedShape
     ) {
         Column(
@@ -64,9 +67,8 @@ fun SocialMediaModalSheet(
 
                     // Platform Header Badge
                     Surface(
-                        shape = MaterialShapes.Cookie9Sided.toShape(),
-                        color = brandColor.copy(alpha = 0.15f),
-                        border = BorderStroke(1.5.dp, brandColor.copy(alpha = 0.4f)),
+                        shape = CircleShape,
+                        color = brandColor.copy(alpha = 0.14f),
                         modifier = Modifier.size(56.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -86,24 +88,27 @@ fun SocialMediaModalSheet(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     Text(
                         text = "${platform.displayName} Media Detected",
-                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Choose quality to accelerate download over ${wifiDetails.shortLabel} + ${cellularGeneration.shortLabel}",
+                        text = "Choose quality to accelerate over ${wifiDetails.shortLabel} + ${cellularGeneration.shortLabel}",
                         style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
 
                     // URL Preview
                     Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
+                        shape = MaterialTheme.shapes.medium,
+                        color = DualBoostSurfaces.insetWell(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -155,8 +160,8 @@ fun SocialMediaModalSheet(
                                     count = state.availableQualities.size
                                 ),
                                 colors = ListItemDefaults.segmentedColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f),
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                    containerColor = DualBoostSurfaces.insetWell(),
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onSurface,
                                     selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     leadingContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -218,13 +223,17 @@ fun SocialMediaModalSheet(
                     ) {
                         customItem(
                             buttonGroupContent = {
-                                OutlinedButton(
+                                FilledTonalButton(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onEnqueue(state.originalUrl, selectedQuality)
                                     },
                                     shapes = ButtonDefaults.shapes(),
                                     interactionSource = queueInteraction,
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    ),
                                     modifier = Modifier
                                         .weight(1f)
                                         .animateWidth(queueInteraction, compressionLimit = 8.dp)
@@ -309,7 +318,7 @@ fun SocialMediaModalSheet(
 
                 is SocialIntakeState.Error -> {
                     Surface(
-                        shape = MaterialShapes.Cookie9Sided.toShape(),
+                        shape = CircleShape,
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier.size(56.dp)
                     ) {
@@ -322,15 +331,18 @@ fun SocialMediaModalSheet(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     Text(
                         text = "Could Not Extract Stream",
-                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = state.message,
                         style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.error
                     )
                     Spacer(modifier = Modifier.height(20.dp))

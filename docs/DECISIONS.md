@@ -2348,6 +2348,55 @@ A comprehensive full-codebase audit across engine, circuit breaker, resume, secu
 - **External Redeployment Required**: Redeploy `cloud-slicer/worker.js` to Cloudflare Workers so the auth-first and hardened SSRF protections take effect on the live edge endpoint.
 - **Note**: Synchronous completion SHA-256 remains intentionally bypassed per `PRD.md` line 49 to preserve instant completion on multi-gigabyte files. No physical Pixel 9 device was connected during this session for `connectedAndroidTest` / `adb install`.
 
+## ADR-062: Precision Dual-Stream Visual Polish Pass (Borderless Tonal Surfaces, Optical Typography & Bespoke Brand Mark)
+- **Date**: 2026-12-20
+- **Status**: Accepted
+
+### Context
+Following user feedback that the UI did not look polished or premium, a full visual audit of `Theme.kt`, `MainActivity.kt`, `SocialMediaModalSheet.kt`, and `SecurityThreatDialog.kt` uncovered five root causes behind the flat, templated look:
+1. Repetitive `1.dp` `outlineVariant` wireframe borders on cards, inset rows, banners, and status pills.
+2. Overuse of `MaterialShapes.Cookie9Sided` across 10 unrelated badges/dialogs.
+3. Stock un-tuned `Typography(fontFamily = FontFamily.SansSerif)` with no tracking/line-height hierarchy or `tnum` tabular numerals on live telemetry.
+4. Inverted light-mode depth (cards darker than scaffold canvas) and raw Unicode `⚡` emojis inside cool-toned Material You status chips.
+5. Unbalanced hero telemetry (`wifiDetails.richHeroLabel` wrapping awkwardly, cramped inline channel labels, small speed readout, flat 10dp bar without channel separation).
+
+### Decision
+1. **Refined Theme & Surface System (`Theme.kt`)**: Added an optical `DualBoostTypography` scale (`displaySmall` through `labelSmall` + `*Emphasized`, `tnum` on numeric emphasis roles), refined dark/light fallback palettes (preserving WCAG AA/fixed roles tested by `ThemeContrastTest`), and introduced `DualBoostSurfaces` (`canvas`, `card`, `insetWell`, `pill`, `standbyTile`, `sheet`, `dialog`) so cards always float cleanly above the canvas across Dark, Light, and dynamic Monet themes.
+2. **Bespoke Components (`DualBoostDesignComponents.kt`)**: Added `DualBoostBrandMark` (dual converging downward arrow wings with lightning cutout matching `ic_launcher_foreground.xml`), 4-bar capsule `SignalBarsIndicator` + `signalQualityWord`, single-`Text` `HeroSpeedReadout` (`36.sp` tabular value + `15.sp` unit), `14.dp` `DualChannelProgressTrack` with a `2.5.dp` optical seam between segments, borderless `StatusPillBadge`, and balanced `ChannelTelemetryPill`s.
+3. **Clean ADR-051 Single-Screen Polish (`MainActivity.kt`, `MainUiState.kt`, `SocialMediaModalSheet.kt`, `SecurityThreatDialog.kt`)**: Removed wireframe borders across cards, banners, pills, and inset rows; replaced repetitive `Cookie9Sided` stamps with `CircleShape` wells; added a crisp `4G`/`5G`/`3G` monogram badge inside the active cellular tile (eliminating duplicate signal bars); switched the URL input to a borderless filled `TextField` with muted trailing icons; tuned disabled `"Boost Download"` pill contrast (`onSurface` 8% fill / 38% label); tightened `"Watch While Downloading"` and idle footer copy to eliminate orphan wraps; converted status chips to a wrapping `FlowRow` with crisp vector icons (updating 3 assertions in `MainComposeUiTest.kt` to drop raw `⚡` emojis); softened Pause/Cancel/Discard to tonal buttons; aligned completed-card secondary buttons to `onPrimaryContainer.copy(alpha = 0.11f)`; and preserved ADR-050 / ADR-051 minimalism.
+
+### Consequences
+- **Verification**: Round 1 APK installed and visually audited on Pixel 9 (`53201VDAQ00067`). Round 2 rebuild passed `464/464` JVM tests across `79` suites (`0` failures, `0` skipped), `lint` (`0` errors, `68` advisory warnings — `ModifierParameter` reduced `3` → `1`), and `app-release.apk` (`1,964,445` bytes).
+- **Pending**: Pixel 9 disconnected from USB during `connectedAndroidTest` cleanup, so reinstall of the final Round 2 APK, fresh screenshot inspection, and `connectedAndroidTest` should run once reconnected.
+
+## ADR-063: Rich Material 3 Expressive Monet Overhaul & Google-Style 3-Capsule Adaptive Icon
+- **Date**: 2026-12-20
+- **Status**: Accepted
+
+### Context
+The user reported that both the DualBoost UI (across dark and light modes) and the launcher icon still did not look polished or premium. After confirming visual preferences via user alignment:
+- **Color direction**: Keep Pixel Wallpaper Adaptive Monet (`dynamicColor = true`), upgrading tonal contrast and richness.
+- **Style & icon direction**: Rich Material 3 Expressive (soft colorful Google-style tinted surfaces, lively pill shapes, friendly bright white-base adaptive icon).
+- Auditing `ic_launcher_foreground.xml` revealed dated 2016 jagged pie-slice arcs, a blocky sharp-edged two-tone arrow, a cramped off-center lightning bolt, and a floating bottom dot. On-device dark screenshots also showed muted dark gray tiles lacking distinct `primaryContainer`/`tertiaryContainer` color blocking.
+
+### Decision
+1. **New 3-Capsule Google-Style Adaptive & Monochrome Icon (`ic_launcher_background.xml`, `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`)**:
+   - Kept a clean pure `#FFFFFF` background base.
+   - Replaced all legacy paths with three mathematically symmetric rounded-cap capsules inside the safe circle (`26.25..81.75` x, `29.9..77.75` y): left Wi-Fi gradient (`#1A73E8` → `#00C2FF`), right 5G gradient (`#5E35B1` → `#926BFF`), exact Euclidean teardrop overlap lens (`#312C94` → `#211D73`), and centered top vertical sky-cyan shaft (`#2BD4EB` → `#00B4DC`).
+   - Replaced `ic_launcher_monochrome.xml` with a crisp 2-path stroke silhouette for Pixel Themed Icons.
+2. **Matching In-App Brand Mark (`DualBoostDesignComponents.kt`)**:
+   - Updated `DualBoostBrandMark` to draw the exact same 3-capsule geometry and teardrop lens using live Monet tokens (with safe palette fallback), widened `DualChannelProgressTrack` to `16.dp` with a `3.dp` optical seam, bumped `HeroSpeedReadout` to `38.sp`, and added `inactiveColor` / `activeContainerColor` / `activeContentColor` support on `SignalBarsIndicator` and `ChannelTelemetryPill`.
+3. **Rich Monet Expressive Layering (`Theme.kt`, `MainActivity.kt`, `SocialMediaModalSheet.kt`)**:
+   - Updated `DualBoostSurfaces` so Light Mode pairs crisp white `surfaceContainerLowest` cards over a soft Monet `surfaceContainer` canvas (and Dark Mode pairs lifted `surfaceContainer` cards over a rich `surfaceContainerLowest` canvas), with matching `sheet()`/`dialog()` tokens.
+   - Color-blocked active hero radio tiles using `primaryContainer`/`onPrimaryContainer` (solid `primary` circle) for Wi-Fi and `tertiaryContainer`/`onTertiaryContainer` (solid `tertiary` monogram circle) for Cellular, receding disconnected tiles to `standbyTile()`.
+   - Added a compact centered readiness pill above the hero tiles, upgraded the URL `TextField` to a full-`CircleShape` search-bar pill with circular `primaryContainer` link badge and `40.dp` `secondaryContainer` paste button, bumped the primary CTA to `58.dp`, harmonized `Downloading` telemetry pills with matching radio containers, converted `SocialMediaModalSheet`'s `Add to Queue` action to a `FilledTonalButton`, and reserved `MaterialShapes.Cookie9Sided` exclusively as the celebratory checkmark seal on `DownloadState.Completed`.
+
+### Consequences
+- **Verification**: `.\gradlew.bat testDebugUnitTest compileDebugAndroidTestKotlin lint assembleRelease --console=plain` succeeded (`464/464` JVM tests across `79` suites, `0` failures, `0` skipped, `compileDebugAndroidTestKotlin` clean, `lint` `0` errors / `68` advisory warnings, `app-release.apk` = `1,966,129` bytes). Interactive Light/Dark + icon mockup preview saved as artifact `dualboost_ui_preview.html`.
+- **Pending**: Reconnect Pixel 9 over USB to install the new APK, visually verify the launcher icon + Dark/Light screens, and run `connectedAndroidTest`.
+
+
+
 
 
 

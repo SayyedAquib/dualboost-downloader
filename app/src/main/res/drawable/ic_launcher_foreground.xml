@@ -1,47 +1,94 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Wi-Fi High-Speed Arc 1 (Electric Cyan) -->
+    <!-- Left diagonal rounded capsule (Wi-Fi stream: Google Blue to Azure Cyan) -->
     <path
-        android:fillColor="#00B0FF"
-        android:pathData="M 30,34 C 36,28 44,25 53,25 L 53,30 C 46,30 39,33 34,38 Z" />
+        android:pathData="M33,50 L54,71"
+        android:strokeWidth="13.5"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="54"
+                android:endY="71"
+                android:startX="28"
+                android:startY="45"
+                android:type="linear">
+                <item
+                    android:color="#1A73E8"
+                    android:offset="0.0" />
+                <item
+                    android:color="#00C2FF"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 
-    <!-- Wi-Fi High-Speed Arc 2 (Electric Cyan) -->
+    <!-- Right diagonal rounded capsule (5G Cellular stream: Royal Indigo to Luminous Violet) -->
     <path
-        android:fillColor="#0091EA"
-        android:pathData="M 25,48 C 25,42 27,37 31,33 L 35,37 C 32,40 31,44 31,48 Z" />
+        android:pathData="M75,50 L54,71"
+        android:strokeWidth="13.5"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="54"
+                android:endY="71"
+                android:startX="80"
+                android:startY="45"
+                android:type="linear">
+                <item
+                    android:color="#5E35B1"
+                    android:offset="0.0" />
+                <item
+                    android:color="#926BFF"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 
-    <!-- 5G Cellular High-Speed Arc 1 (Neon Violet) -->
+    <!-- Exact Euclidean teardrop overlap lens where the two rounded capsules converge -->
     <path
-        android:fillColor="#B388FF"
-        android:pathData="M 55,25 C 64,25 72,28 78,34 L 74,38 C 69,33 62,30 55,30 Z" />
+        android:pathData="M54,61.454 L58.773,66.227 A6.75,6.75 0 1,1 49.227,66.227 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="77.75"
+                android:startX="54"
+                android:startY="61.454"
+                android:type="linear">
+                <item
+                    android:color="#312C94"
+                    android:offset="0.0" />
+                <item
+                    android:color="#211D73"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 
-    <!-- 5G Cellular High-Speed Arc 2 (Deep Violet) -->
+    <!-- Centered top vertical rounded capsule forming the downward download arrow -->
     <path
-        android:fillColor="#7C4DFF"
-        android:pathData="M 77,33 C 81,37 83,42 83,48 L 77,48 C 77,44 76,40 73,37 Z" />
-
-    <!-- Central Converging DualBoost Arrow: Left Wing (Wi-Fi Azure) -->
-    <path
-        android:fillColor="#0288D1"
-        android:pathData="M 45,30 L 54,30 L 54,76 L 35,53 L 45,53 Z" />
-
-    <!-- Central Converging DualBoost Arrow: Right Wing (5G Purple) -->
-    <path
-        android:fillColor="#651FFF"
-        android:pathData="M 54,30 L 63,30 L 63,53 L 73,53 L 54,76 Z" />
-
-    <!-- Lightning Bolt Core (Clean White with Google Polish) -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M 55,36 L 49,48 L 54,48 L 52,60 L 59,47 L 54,47 Z" />
-
-    <!-- Bottom Speed Indicator Dot (Dynamic Energy Point) -->
-    <path
-        android:fillColor="#00E5FF"
-        android:pathData="M 54,82 m -3,0 a 3,3 0 1,0 6,0 a 3,3 0 1,0 -6,0" />
+        android:pathData="M54,36 L54,49"
+        android:strokeWidth="12.2"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="54"
+                android:endY="55.1"
+                android:startX="54"
+                android:startY="29.9"
+                android:type="linear">
+                <item
+                    android:color="#2BD4EB"
+                    android:offset="0.0" />
+                <item
+                    android:color="#00B4DC"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

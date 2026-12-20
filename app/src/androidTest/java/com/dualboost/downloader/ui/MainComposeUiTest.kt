@@ -218,7 +218,7 @@ class MainComposeUiTest {
         }
 
         // Verify Desktop Mode Active badge is displayed
-        composeTestRule.onNodeWithText("⚡ Desktop Mode Active").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Desktop Mode Active").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("desktop_spoofed_file.iso").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("30.0 MB/s").performScrollTo().assertIsDisplayed()
     }
@@ -253,7 +253,7 @@ class MainComposeUiTest {
         }
 
         // Verify Cloud Slicer Active badge is displayed
-        composeTestRule.onNodeWithText("⚡ Cloud Slicer Active").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Cloud Slicer Active").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("cloud_sliced_file.bin").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("30.0 MB/s").performScrollTo().assertIsDisplayed()
     }
@@ -352,7 +352,7 @@ class MainComposeUiTest {
         }
 
         // Verify Stream Ready badge is displayed
-        composeTestRule.onNodeWithText("⚡ Stream Ready • 24.0 MB buffered").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Stream Ready • 24.0 MB buffered").performScrollTo().assertIsDisplayed()
 
         // Verify Hero integrated "Preview" CTA is displayed and triggers onOpenFile
         composeTestRule.onNodeWithText("Preview").performScrollTo().assertIsDisplayed().performClick()

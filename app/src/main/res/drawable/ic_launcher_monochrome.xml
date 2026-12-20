@@ -5,33 +5,17 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Wi-Fi High-Speed Arcs -->
+    <!-- Clean Google-style dual-stream downward arrow silhouette for Pixel Themed Icons -->
     <path
-        android:fillColor="#000000"
-        android:pathData="M 30,34 C 36,28 44,25 53,25 L 53,30 C 46,30 39,33 34,38 Z" />
+        android:pathData="M33,50 L54,71 L75,50"
+        android:strokeColor="#000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="13.5" />
 
     <path
-        android:fillColor="#000000"
-        android:pathData="M 25,48 C 25,42 27,37 31,33 L 35,37 C 32,40 31,44 31,48 Z" />
-
-    <!-- 5G Cellular High-Speed Arcs -->
-    <path
-        android:fillColor="#000000"
-        android:pathData="M 55,25 C 64,25 72,28 78,34 L 74,38 C 69,33 62,30 55,30 Z" />
-
-    <path
-        android:fillColor="#000000"
-        android:pathData="M 77,33 C 81,37 83,42 83,48 L 77,48 C 77,44 76,40 73,37 Z" />
-
-    <!-- Central Converging DualBoost Arrow with negative-space lightning bolt -->
-    <!-- We draw the combined arrow and cutout the lightning bolt so Monet tints it cleanly -->
-    <path
-        android:fillColor="#000000"
-        android:fillType="evenOdd"
-        android:pathData="M 45,30 L 63,30 L 63,53 L 73,53 L 54,76 L 35,53 L 45,53 Z M 55,36 L 49,48 L 54,48 L 52,60 L 59,47 L 54,47 Z" />
-
-    <!-- Bottom Speed Indicator Dot -->
-    <path
-        android:fillColor="#000000"
-        android:pathData="M 54,82 m -3,0 a 3,3 0 1,0 6,0 a 3,3 0 1,0 -6,0" />
+        android:pathData="M54,36 L54,49"
+        android:strokeColor="#000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="12.2" />
 </vector>

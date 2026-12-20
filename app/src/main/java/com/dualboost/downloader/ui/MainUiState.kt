@@ -54,11 +54,11 @@ data class SequentialStreamUiState(
             val isAutoVideo = mode == SequentialStreamMode.AUTO && DualDownloaderEngine.isVideoFile(urlInput)
             val isActive = mode == SequentialStreamMode.FORCE_ON || isAutoVideo
             val statusText = when (mode) {
-                SequentialStreamMode.FORCE_ON -> "On • Downloads in order to preview early"
-                SequentialStreamMode.FORCE_OFF -> "Off • Maximum speed for files & games"
+                SequentialStreamMode.FORCE_ON -> "On • Downloads in order"
+                SequentialStreamMode.FORCE_OFF -> "Off • Maximum speed"
                 SequentialStreamMode.AUTO -> {
                     if (isAutoVideo) "Video detected • Ready to watch while downloading"
-                    else "Auto • Activates automatically for video links"
+                    else "Auto for video links"
                 }
             }
             return SequentialStreamUiState(

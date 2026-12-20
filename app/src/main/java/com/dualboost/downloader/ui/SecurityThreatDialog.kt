@@ -1,6 +1,7 @@
 package com.dualboost.downloader.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -13,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.dualboost.downloader.data.DownloadState
 import com.dualboost.downloader.security.ThreatSeverity
 import com.dualboost.downloader.ui.theme.DualBoostIcons
+import com.dualboost.downloader.ui.theme.DualBoostSurfaces
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -29,7 +31,7 @@ fun SecurityThreatDialog(
         onDismissRequest = onDismiss,
         icon = {
             Surface(
-                shape = MaterialShapes.Cookie9Sided.toShape(),
+                shape = CircleShape,
                 color = MaterialTheme.colorScheme.errorContainer,
                 modifier = Modifier.size(56.dp)
             ) {
@@ -38,7 +40,7 @@ fun SecurityThreatDialog(
                         painter = painterResource(DualBoostIcons.Security),
                         contentDescription = "Threat Detected",
                         tint = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                 }
             }
@@ -47,20 +49,20 @@ fun SecurityThreatDialog(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = "Security Alert: Threat Blocked",
-                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    style = MaterialTheme.typography.titleLargeEmphasized,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Surface(
-                    shape = MaterialTheme.shapes.small,
+                    shape = CircleShape,
                     color = if (isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
                 ) {
                     Text(
                         text = "${threat.severity.name} RISK • ${threat.threatType?.name ?: "THREAT"}",
                         style = MaterialTheme.typography.labelSmallEmphasized,
                         color = if (isCritical) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onTertiary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -68,7 +70,7 @@ fun SecurityThreatDialog(
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = threat.description,
@@ -77,8 +79,8 @@ fun SecurityThreatDialog(
                 )
 
                 Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
+                    shape = MaterialTheme.shapes.large,
+                    color = DualBoostSurfaces.insetWell(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
@@ -158,7 +160,7 @@ fun SecurityThreatDialog(
                 )
             }
         },
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = MaterialTheme.shapes.largeIncreased
+        containerColor = DualBoostSurfaces.dialog(),
+        shape = MaterialTheme.shapes.extraLarge
     )
 }
