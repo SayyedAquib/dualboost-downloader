@@ -1,12 +1,17 @@
 package com.dualboost.downloader.ui
 
+import android.animation.ValueAnimator
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -15,6 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,10 +32,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +52,7 @@ import com.dualboost.downloader.data.formatSpeedComponents
 import com.dualboost.downloader.ui.theme.DualBoostIcons
 import com.dualboost.downloader.ui.theme.DualBoostRadii
 import com.dualboost.downloader.ui.theme.DualBoostSurfaces
+import com.dualboost.downloader.ui.theme.LocalIsDarkTheme
 
 /**
  * Exact Compose Canvas counterpart to the adaptive launcher icon (`ic_launcher_foreground.xml`):
@@ -138,7 +148,7 @@ fun DualStreamConvergenceBridge(
     cellularColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.22f else 0.18f)
     val leftColor by animateColorAsState(
         targetValue = if (isWifiActive) wifiColor.copy(alpha = if (isTransferring) 0.85f else 0.58f) else inactiveColor,
@@ -161,6 +171,32 @@ fun DualStreamConvergenceBridge(
         animationSpec = tween(280),
         label = "BridgeNexusColor"
     )
+
+    val animatorsEnabled = remember {
+        runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+    }
+    val animatePulse = shouldAnimateBridgePulse(
+        isTransferring = isTransferring,
+        animatorsEnabled = animatorsEnabled,
+        isWifiActive = isWifiActive,
+        isCellularActive = isCellularActive
+    )
+    val pulseFraction = if (animatePulse) {
+        val transition = rememberInfiniteTransition(label = "BridgePulse")
+        val progress by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "BridgePulseFraction"
+        )
+        progress
+    } else {
+        -1f
+    }
+    val pathMeasure = remember { PathMeasure() }
 
     Canvas(
         modifier = modifier
@@ -205,6 +241,26 @@ fun DualStreamConvergenceBridge(
             )
         )
 
+        if (animatePulse && pulseFraction >= 0f) {
+            val fadeAlpha = kotlin.math.sin(pulseFraction * Math.PI).toFloat().coerceIn(0f, 1f)
+            if (isWifiActive) {
+                pathMeasure.setPath(leftPath, false)
+                if (pathMeasure.length > 0f) {
+                    val pos = pathMeasure.getPosition(pathMeasure.length * pulseFraction)
+                    drawCircle(color = wifiColor.copy(alpha = fadeAlpha * 0.35f), radius = 6.dp.toPx(), center = pos)
+                    drawCircle(color = wifiColor.copy(alpha = fadeAlpha), radius = 2.6.dp.toPx(), center = pos)
+                }
+            }
+            if (isCellularActive) {
+                pathMeasure.setPath(rightPath, false)
+                if (pathMeasure.length > 0f) {
+                    val pos = pathMeasure.getPosition(pathMeasure.length * pulseFraction)
+                    drawCircle(color = cellularColor.copy(alpha = fadeAlpha * 0.35f), radius = 6.dp.toPx(), center = pos)
+                    drawCircle(color = cellularColor.copy(alpha = fadeAlpha), radius = 2.6.dp.toPx(), center = pos)
+                }
+            }
+        }
+
         // Subtle luminous convergence node centered between tiles and composer
         val dotY = h * 0.50f
         if (bothActive || isTransferring) {
@@ -236,7 +292,7 @@ fun DualChannelStatusPill(
     warningColor: Color = MaterialTheme.colorScheme.error,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val container = if (isWarningOrError) {
         MaterialTheme.colorScheme.errorContainer.copy(alpha = if (isDark) 0.65f else 0.90f)
     } else {
@@ -419,14 +475,24 @@ fun DualChannelProgressTrack(
     cellularColor: Color,
     modifier: Modifier = Modifier,
     trackColor: Color = DualBoostSurfaces.pill(),
-    height: Dp = 11.dp
+    height: Dp = 11.dp,
+    wifiLabel: String = "Wi-Fi",
+    cellularLabel: String = "Cellular"
 ) {
     val clampedProgress = progress.coerceIn(0f, 1f)
+    val a11yLabel = buildProgressAccessibilityLabel(
+        progress = clampedProgress,
+        wifiRatio = wifiRatio,
+        cellularRatio = cellularRatio,
+        wifiLabel = wifiLabel,
+        cellularLabel = cellularLabel
+    )
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
             .clip(CircleShape)
+            .semantics { contentDescription = a11yLabel }
     ) {
         val w = size.width
         val h = size.height
@@ -534,7 +600,7 @@ fun ChannelTelemetryPill(
     activeContentColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
     val borderColor = if (isActive) {
-        dotColor.copy(alpha = if (isSystemInDarkTheme()) 0.28f else 0.22f)
+        dotColor.copy(alpha = if (LocalIsDarkTheme.current) 0.28f else 0.22f)
     } else {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     }
@@ -589,22 +655,56 @@ fun DualChannelSparkline(
     wifiColor: Color,
     cellularColor: Color,
     modifier: Modifier = Modifier,
+    wifiLabel: String = "Wi-Fi",
+    cellularLabel: String = "Cellular",
     height: Dp = 54.dp
 ) {
     val gridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
     val safePeak = maxOf(1.0, if (peakSpeedMBps.isFinite()) peakSpeedMBps else 1.0)
+    val peakDisplay = samples.maxOfOrNull { maxOf(it.wifiMBps, it.cellularMBps) } ?: 0.0
+    val latestSample = samples.lastOrNull() ?: SpeedSample(0.0, 0.0)
+    val a11yLabel = buildSparklineAccessibilityLabel(
+        wifiMBps = latestSample.wifiMBps,
+        cellularMBps = latestSample.cellularMBps,
+        peakMBps = peakDisplay,
+        wifiLabel = wifiLabel,
+        cellularLabel = cellularLabel
+    )
 
     Surface(
         shape = DualBoostRadii.Inset,
         color = DualBoostSurfaces.insetWell(),
         border = DualBoostSurfaces.subtleControlBorder(),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { contentDescription = a11yLabel }
     ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(height)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SparklineLegendDot(label = wifiLabel, color = wifiColor)
+                    SparklineLegendDot(label = cellularLabel, color = cellularColor)
+                }
+                Text(
+                    text = formatSparklinePeakLabel(peakDisplay),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(height)
+            ) {
             val w = size.width
             val h = size.height
             val padY = 8.dp.toPx()
@@ -680,7 +780,30 @@ fun DualChannelSparkline(
             // Crisp live endpoint markers
             drawCircle(color = wifiColor, radius = 3.dp.toPx(), center = wifiPts.last())
             drawCircle(color = cellularColor, radius = 3.dp.toPx(), center = cellPts.last())
+            }
         }
+    }
+}
+
+@Composable
+private fun SparklineLegendDot(label: String, color: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -697,9 +820,9 @@ fun TrustCapabilitiesFooter(
         horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TrustItem(iconRes = DualBoostIcons.Shield, label = "Threat Guard", color = mutedColor)
-        TrustItem(iconRes = DualBoostIcons.Refresh, label = "Resume-safe", color = mutedColor)
-        TrustItem(iconRes = DualBoostIcons.Security, label = "HTTPS only", color = mutedColor)
+        TrustItem(iconRes = DualBoostIcons.Shield, label = "Safety check", color = mutedColor)
+        TrustItem(iconRes = DualBoostIcons.Refresh, label = "Pause anytime", color = mutedColor)
+        TrustItem(iconRes = DualBoostIcons.Security, label = "Secure links", color = mutedColor)
     }
 }
 

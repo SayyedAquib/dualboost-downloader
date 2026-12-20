@@ -186,7 +186,7 @@ open class MainViewModel(
                 setSocialIntakeState(
                     SocialIntakeState.Error(
                         url = url,
-                        message = err.message ?: "Failed to resolve media stream",
+                        message = err.message ?: "We couldn't load this video right now. Please try again.",
                         platform = platform,
                         attemptedQuality = quality,
                         wasEnqueue = false
@@ -211,12 +211,12 @@ open class MainViewModel(
                     isSequentialMode = !asset.isAudioOnly
                 )
                 repository?.queueCoordinator?.startQueue()
-                _uiMessage.value = "Added to queue: ${asset.suggestedFilename}"
+                _uiMessage.value = "Saved to your queue: ${asset.suggestedFilename}"
             }.onFailure { err ->
                 setSocialIntakeState(
                     SocialIntakeState.Error(
                         url = url,
-                        message = err.message ?: "Failed to resolve media stream",
+                        message = err.message ?: "We couldn't load this video right now. Please try again.",
                         platform = platform,
                         attemptedQuality = quality,
                         wasEnqueue = true

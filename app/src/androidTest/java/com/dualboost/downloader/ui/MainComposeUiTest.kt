@@ -115,6 +115,7 @@ class MainComposeUiTest {
         composeTestRule.onNodeWithContentDescription("Clear")
             .performScrollTo()
             .performClick()
+        composeTestRule.waitForIdle()
 
         // Verify Boost Download button is disabled when URL is cleared
         composeTestRule.onNodeWithText("Boost Download").performScrollTo().assertIsNotEnabled()
@@ -178,15 +179,15 @@ class MainComposeUiTest {
             }
         }
 
-        // Verify compact Single-Stream status chip and single-channel telemetry
-        composeTestRule.onNodeWithText("Single-Stream • Wi-Fi Only").performScrollTo().assertIsDisplayed()
+        // Verify compact single-connection status chip and single-channel telemetry
+        composeTestRule.onNodeWithText("Wi-Fi only • Single connection").performScrollTo().assertIsDisplayed()
 
         // Verify hero and Wi-Fi speeds displayed in MB/s
         composeTestRule.onNodeWithText("12.5 MB/s").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Wi-Fi • 12.5 MB/s").performScrollTo().assertIsDisplayed()
 
         // Verify inactive cellular inline chip label
-        composeTestRule.onNodeWithText("5G (Inactive)").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("5G • Off").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -217,8 +218,8 @@ class MainComposeUiTest {
             }
         }
 
-        // Verify Desktop Mode Active badge is displayed
-        composeTestRule.onNodeWithText("Desktop Mode Active").performScrollTo().assertIsDisplayed()
+        // Verify Compatibility mode badge is displayed
+        composeTestRule.onNodeWithText("Compatibility mode").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("desktop_spoofed_file.iso").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("30.0 MB/s").performScrollTo().assertIsDisplayed()
     }
@@ -252,8 +253,8 @@ class MainComposeUiTest {
             }
         }
 
-        // Verify Cloud Slicer Active badge is displayed
-        composeTestRule.onNodeWithText("Cloud Slicer Active").performScrollTo().assertIsDisplayed()
+        // Verify Enhanced speed badge is displayed
+        composeTestRule.onNodeWithText("Enhanced speed").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("cloud_sliced_file.bin").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("30.0 MB/s").performScrollTo().assertIsDisplayed()
     }
@@ -311,7 +312,7 @@ class MainComposeUiTest {
         // Type a video URL and verify auto-detection text
         viewModel.onUrlChanged("https://example.com/videos/movie.mkv")
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Video detected • Ready to watch while downloading").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Video found • Play while it downloads").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -351,8 +352,8 @@ class MainComposeUiTest {
             }
         }
 
-        // Verify Stream Ready badge is displayed
-        composeTestRule.onNodeWithText("Stream Ready • 24.0 MB buffered").performScrollTo().assertIsDisplayed()
+        // Verify Ready to watch badge is displayed
+        composeTestRule.onNodeWithText("Ready to watch • 24.0 MB ready").performScrollTo().assertIsDisplayed()
 
         // Verify Hero integrated "Preview" CTA is displayed and triggers onOpenFile
         composeTestRule.onNodeWithText("Preview").performScrollTo().assertIsDisplayed().performClick()
@@ -390,8 +391,8 @@ class MainComposeUiTest {
             }
         }
 
-        // Verify compact Single-Stream chip is displayed
-        composeTestRule.onNodeWithText("Single-Stream • Wi-Fi Only").performScrollTo().assertIsDisplayed()
+        // Verify compact single-connection chip is displayed
+        composeTestRule.onNodeWithText("Wi-Fi only • Single connection").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -414,7 +415,7 @@ class MainComposeUiTest {
 
         stateFlow.value = DownloadState.AutoRecovering("Waiting for Wi-Fi signal", retryAttempt = 2)
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Auto-Recovering Network").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Waiting for Wi-Fi signal (Retry attempt #2)").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Reconnecting...").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Waiting for Wi-Fi signal (Try 2)").performScrollTo().assertIsDisplayed()
     }
 }

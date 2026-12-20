@@ -95,7 +95,7 @@ class DownloadForegroundService : Service() {
         if (targetUrl.isNullOrBlank()) {
             Log.w(TAG, "StartOrResume received with empty URL; stopping service cleanly.")
             // Always satisfy startForeground() contract before stopSelf() in case triggered via getForegroundService()
-            startForegroundNotification("Closing download service...")
+            startForegroundNotification("Finishing up...")
             transitionServicePhase(ServiceExecutionPhase.TERMINATING)
             releaseServiceResources()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -115,7 +115,7 @@ class DownloadForegroundService : Service() {
         }
         transitionServicePhase(ServiceExecutionPhase.FOREGROUND_ACTIVE)
         acquireServiceResources()
-        startForegroundNotification("Initializing download...")
+        startForegroundNotification("Starting download...")
 
         if (shouldStart) {
             downloaderEngine.startDownload(
@@ -154,7 +154,7 @@ class DownloadForegroundService : Service() {
 
     private fun handleDiscardCommand(command: ServiceCommand.Discard = ServiceCommand.Discard()) {
         // Satisfy startForeground() contract if triggered via getForegroundService() from paused notification
-        startForegroundNotification("Discarding download...")
+        startForegroundNotification("Removing download...")
         val currentState = downloaderEngine.downloadState.value
         val fileName = command.fileName
             ?: (currentState as? DownloadState.Downloading)?.fileName
@@ -179,8 +179,8 @@ class DownloadForegroundService : Service() {
         releaseServiceResources()
         val paused = downloaderEngine.downloadState.value as? DownloadState.Paused
         updateNotification(
-            title = "Download Paused (System Limit)",
-            content = "${paused?.fileName?.ifBlank { "Transfer" } ?: "Transfer"} paused — tap Resume to continue.",
+            title = "Download paused",
+            content = "${paused?.fileName?.ifBlank { "Your file" } ?: "Your file"} paused by Android to save power. Tap Resume to keep going.",
             progress = ((paused?.progressPercentage ?: 0f) * 100).toInt().coerceIn(0, 100),
             indeterminate = false,
             isPaused = true,
@@ -305,9 +305,9 @@ class DownloadForegroundService : Service() {
                             } else null
 
                             val notificationTitle = if (state.isPlayable) {
-                                "▶ Watch Preview: ${state.fileName}"
+                                "Ready to watch: ${state.fileName}"
                             } else {
-                                "Downloading: ${state.fileName}"
+                                "Downloading ${state.fileName}"
                             }
 
                             val cellGen = networkManager.cellularGeneration.value
@@ -333,7 +333,7 @@ class DownloadForegroundService : Service() {
                         awaitingStartTransition = false
                         if (notificationThrottler.shouldDispatch(now, isTerminalOrLifecycle = true)) {
                             updateNotification(
-                                title = "DualBoost Downloader",
+                                title = "DualBoost",
                                 content = state.message,
                                 progress = 0,
                                 indeterminate = true
@@ -343,8 +343,8 @@ class DownloadForegroundService : Service() {
                     is DownloadState.AutoRecovering -> {
                         if (notificationThrottler.shouldDispatch(now, isTerminalOrLifecycle = true)) {
                             updateNotification(
-                                title = "Reconnecting Networks...",
-                                content = "${state.message} (Attempt ${state.retryAttempt})",
+                                title = "Reconnecting...",
+                                content = "${state.message} (Try ${state.retryAttempt})",
                                 progress = 0,
                                 indeterminate = true
                             )
@@ -355,7 +355,7 @@ class DownloadForegroundService : Service() {
                         releaseServiceResources()
                         notificationThrottler.shouldDispatch(now, isTerminalOrLifecycle = true)
                         updateNotification(
-                            title = "Download Complete!",
+                            title = "Download complete",
                             content = "${state.fileName} (${formatBytes(state.totalBytes)})",
                             progress = 100,
                             indeterminate = false,
@@ -370,7 +370,7 @@ class DownloadForegroundService : Service() {
                         releaseServiceResources()
                         notificationThrottler.shouldDispatch(now, isTerminalOrLifecycle = true)
                         updateNotification(
-                            title = "🛑 Threat Detected: Download Blocked",
+                            title = "Potential risk blocked",
                             content = "${state.suggestedFilename}: ${state.threat.description}",
                             progress = 0,
                             indeterminate = false,
@@ -385,7 +385,7 @@ class DownloadForegroundService : Service() {
                         releaseServiceResources()
                         notificationThrottler.shouldDispatch(now, isTerminalOrLifecycle = true)
                         updateNotification(
-                            title = "Download Failed",
+                            title = "Download stopped",
                             content = com.dualboost.downloader.ui.FriendlyErrorFormatter.format(state.error),
                             progress = 0,
                             indeterminate = false,
@@ -404,8 +404,8 @@ class DownloadForegroundService : Service() {
                         releaseServiceResources()
                         notificationThrottler.shouldDispatch(now, isTerminalOrLifecycle = true)
                         updateNotification(
-                            title = "Download Paused",
-                            content = "${state.fileName} (Tap Resume to continue)",
+                            title = "Download paused",
+                            content = "${state.fileName} • Tap Resume to continue",
                             progress = (state.progressPercentage * 100).toInt(),
                             indeterminate = false,
                             isPaused = true,
@@ -423,7 +423,7 @@ class DownloadForegroundService : Service() {
     }
 
     private fun startForegroundNotification(initialText: String) {
-        val notification = buildNotification("DualBoost Downloader", initialText, 0, true)
+        val notification = buildNotification("DualBoost", initialText, 0, true)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -480,7 +480,7 @@ class DownloadForegroundService : Service() {
             PendingIntent.getActivity(
                 this,
                 4,
-                Intent.createChooser(viewIntent, "Watch Video Stream"),
+                Intent.createChooser(viewIntent, "Open video preview"),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
         } catch (_: Exception) {
@@ -567,10 +567,10 @@ class DownloadForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "DualBoost Downloads",
+                "Downloads",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Shows live download progress and aggregated speeds across Wi-Fi and Cellular"
+                description = "Shows your download progress and speed while downloading."
             }
             notificationManager.createNotificationChannel(channel)
         }

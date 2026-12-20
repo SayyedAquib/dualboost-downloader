@@ -94,7 +94,7 @@ class CloudThreatScanner(
                 isThreat = true,
                 threatType = ThreatType.CLOUD_FLAGGED_MALWARE,
                 severity = ThreatSeverity.CRITICAL,
-                description = "URL flagged by Cloud Threat Intelligence ($threatType on $platform).",
+                description = "Google Safe Browsing flagged this link as potentially unsafe.",
                 originalTarget = targetUrl,
                 disguisedTarget = null
             )

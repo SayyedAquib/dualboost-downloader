@@ -105,7 +105,7 @@ open class SocialMediaResolver(
         quality: MediaQuality = MediaQuality.MAX
     ): Result<SocialMediaAsset> = withContext(Dispatchers.IO) {
         val platform = SocialMediaDetector.detectPlatform(url)
-            ?: return@withContext Result.failure(IllegalArgumentException("Unsupported or non-social media URL"))
+            ?: return@withContext Result.failure(IllegalArgumentException("This link isn't from a supported site yet."))
 
         val cleanedUrl = SocialMediaDetector.cleanUrl(url)
 
@@ -141,7 +141,7 @@ open class SocialMediaResolver(
             }
         }
 
-        Result.failure(IOException("Failed to resolve media stream from available instances"))
+        Result.failure(IOException("We couldn't load this video right now. Please try again in a moment."))
     }
 
     /**
@@ -152,7 +152,7 @@ open class SocialMediaResolver(
         quality: MediaQuality
     ): Result<SocialMediaAsset> = withContext(Dispatchers.IO) {
         val videoId = extractYouTubeVideoId(cleanedUrl)
-            ?: return@withContext Result.failure(IllegalArgumentException("Could not extract YouTube video ID"))
+            ?: return@withContext Result.failure(IllegalArgumentException("That YouTube link looks incomplete. Copy the full link and try again."))
 
         // Try configured candidate instances
         for (instanceUrl in youtubeInstances) {
@@ -188,7 +188,7 @@ open class SocialMediaResolver(
             }
         }
 
-        Result.failure(IOException("Failed to resolve YouTube media stream from available instances"))
+        Result.failure(IOException("Couldn't load this YouTube video right now. Please try again in a moment."))
     }
 
     private suspend fun queryInvidiousInstance(
@@ -580,10 +580,10 @@ open class SocialMediaResolver(
         return try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return Result.failure(IOException("Instagram page returned HTTP ${response.code}"))
+                    return Result.failure(IOException("Couldn't open this Instagram post. Make sure it's public and try again."))
                 }
 
-                val html = response.body?.string() ?: return Result.failure(IOException("Empty HTML body"))
+                val html = response.body?.string() ?: return Result.failure(IOException("Instagram didn't send back the video. Please try again."))
 
                 var videoUrl: String? = null
                 val m1 = OG_VIDEO_PATTERN_1.matcher(html)
@@ -597,7 +597,7 @@ open class SocialMediaResolver(
                 }
 
                 if (videoUrl.isNullOrBlank()) {
-                    return Result.failure(IOException("Could not locate og:video in Instagram HTML"))
+                    return Result.failure(IOException("Couldn't find a video in this Instagram post. Make sure it's public."))
                 }
 
                 val cleanStreamUrl = unescapeHtml(videoUrl)

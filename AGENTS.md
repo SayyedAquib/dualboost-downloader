@@ -84,6 +84,7 @@ DualBoost Downloader is an Android application for Google Pixel 9 (Android 14/15
 - All dependencies must be declared in `gradle/libs.versions.toml`.
 - Do not introduce heavy third-party libraries (e.g., RxJava, Guava, or external VPN SDKs). Stick to Jetpack libraries and `okhttp3`.
 - Use bundled **Material Symbols Rounded** Android Vector Drawables (`app/src/main/res/drawable/ms_*.xml`, mapped in `ui/theme/DualBoostIcons.kt`) instead of the deprecated `material-icons-extended` dependency.
+- Signature typeface: bundled SIL OFL **Plus Jakarta Sans** variable font (`app/src/main/res/font/plus_jakarta_sans.ttf`, license in `docs/licenses/PLUS_JAKARTA_SANS_OFL.txt`) with `FontVariation.weight(400..700)` and zero external font library dependencies.
 
 ## Testing Requirements
 - Code changes touching the chunking queue or network manager must pass compilation and unit tests before committing.

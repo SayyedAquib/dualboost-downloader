@@ -1669,7 +1669,7 @@ class DualDownloaderEngine(
                                         startedRecovery = true
                                         if (sessionGeneration.get() == generation && _enginePhase.value == EnginePhase.EXECUTING) {
                                             setDownloadState(DownloadState.AutoRecovering(
-                                                message = "Reconnecting networks...",
+                                                message = "Waiting for a steady connection...",
                                                 retryAttempt = cycle
                                             ))
                                         }

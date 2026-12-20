@@ -2439,6 +2439,48 @@ Live Google Pixel 9 screenshots of `ADR-064` across Light, Dark, Portrait, and L
 - **Verification**: Added `UiPremiumPolishTddTest.kt` (`4` new TDD tests). `.\gradlew.bat testDebugUnitTest compileDebugAndroidTestKotlin lint assembleRelease --console=plain` succeeded (`481/481` JVM tests across `85` suites, `0` failures, `0` errors, `0` skipped, `lint` `0` errors / `11` warnings in SARIF report). After live Pixel 9 (`53201VDAQ00067`) screenshot review, applied two final micro-refinements (`DualStreamConvergenceBridge` height `22.dp → 26.dp` with nexus dot centered at `50%`, and `4.dp` inner scroll padding on both landscape columns to prevent Light Mode's `2.dp` ceramic shadow clipping), rebuilt `app-release.apk`, installed cleanly on Pixel 9 (`COLD` launch `326 ms`, zero logcat errors), and visually verified Dark/Light Portrait, Landscape, Clipboard Banner, and Active Enabled CTA views (`ADR-065` complete).
 - **Note**: `connectedDebugAndroidTest` skipped install due to `INSTALL_FAILED_UPDATE_INCOMPATIBLE` against the installed release-signed APK (left intact to preserve device app data).
 
+## ADR-066: Signature Typeface, Smart URL Keyboard, Live Pulse, TalkBack Semantics & Theme/IME Fixes (TDD)
+- **Date**: 2026-12-20
+- **Status**: Accepted
+
+### Context
+Following `ADR-065`, we implemented the full UX refinement backlog via strict TDD red → green vertical slices (`UrlInputAndKeyboardTddTest`, `TypographyAndCardFamilyTddTest`, `LiveTelemetryAndPulseTddTest`, `AccessibilityLabelsTddTest`) and ran a complete 14-screen Dark/Light state audit + all 13 instrumented Compose UI tests on Pixel 9 (`53201VDAQ00067`).
+
+### Decision
+1. **Slice 1 (`MainUiState.kt`, `MainActivity.kt`)**: Added `UrlTrailingAction` (`PASTE` when blank, swapping to `CLEAR` when non-blank to reclaim ~`48.dp`), `shouldTriggerKeyboardGo`, `KeyboardType.Uri` + `ImeAction.Go` + `autoCorrectEnabled = false`, haptic error feedback, and keyboard auto-hide on `Go` / `"Boost Download"`.
+2. **Slice 2 (`res/font/plus_jakarta_sans.ttf`, `docs/licenses/PLUS_JAKARTA_SANS_OFL.txt`, `Theme.kt`, `MainActivity.kt`)**: Bundled the official SIL OFL **Plus Jakarta Sans** variable font (`176 KB`, zero extra dependencies) via `FontVariation.weight(400..700)` while preserving `tnum`; removed the repeated `"Wi-Fi + mobile data acceleration for HTTPS"` line; matched the Clipboard banner `Paste` button corners to `DualBoostRadii.Chip` (`10.dp`); unified `Completed` and `AutoRecovering` cards onto the calm `cardColor` + subtle top accent wash + hairline border style; and unified `Preview`, `Pause`, `Cancel`, `Resume`, `Discard`, `Retry`, `Dismiss`, `Open File`, and `Boost Download` to `14.dp` (`DualBoostRadii.Control`) with shared primary accent coloring.
+3. **Slice 3 (`MainUiState.kt`, `DualBoostDesignComponents.kt`, `MainActivity.kt`)**: Added `formatSparklinePeakLabel` + legend header row (`● Wi-Fi  ● 5G   Peak X.X MB/s`) inside `DualChannelSparkline` and `shouldAnimateBridgePulse` + `PathMeasure` pulse along active `DualStreamConvergenceBridge` lanes only while downloading and `ValueAnimator.areAnimatorsEnabled()`.
+4. **Slice 4 (`MainUiState.kt`, `DualBoostDesignComponents.kt`, `MainActivity.kt`)**: Added plain-English TalkBack semantics helpers (`buildNetworkCardAccessibilityLabel`, `buildSparklineAccessibilityLabel`, `buildProgressAccessibilityLabel`).
+5. **Two Critical Live-Hardware Bugs Caught & Fixed**:
+   - **`LocalIsDarkTheme` CompositionLocal (`Theme.kt`, `DualBoostDesignComponents.kt`, `MainActivity.kt`, `SocialMediaModalSheet.kt`)**: Live Dark/Light state audit screenshots revealed `DualBoostSurfaces` read `isSystemInDarkTheme()` instead of `DualBoostTheme`'s `darkTheme` argument, blending dark/light surfaces when they differed. Fixed globally with `LocalIsDarkTheme`.
+   - **Double IME Insets (`MainActivity.kt`)**: Live keyboard-open screenshot + `MainComposeUiTest` revealed `Scaffold(contentWindowInsets = WindowInsets.safeDrawing)` already included keyboard insets, so adding `.imePadding()` applied `2x` keyboard height and squeezed the screen blank above Gboard. Removed duplicate `.imePadding()` calls.
+
+### Consequences
+- **Verification**:
+  - **JVM Tests**: `491/491` passing across `89` suites (`0` failures, `0` errors, `0` skipped — 4 new TDD suites with 10 tests total).
+  - **On-Device Compose UI Tests**: `13/13` passing on Pixel 9 (`13.456s`, `0` failures, `0` errors, `0` skipped).
+  - **Lint**: `0` errors (`11` warnings in SARIF report).
+  - **Release APK**: `app-release.apk` (`2,080,097` bytes, includes `176 KB` Plus Jakarta Sans font) reinstalled cleanly on Pixel 9 with `POST_NOTIFICATIONS` granted; live Dark/Light **Downloading**, **Completed**, **Paused**, **Auto-Recovering**, **Failed**, **Security Threat**, **Social Media Sheet**, **Active HTTPS Link**, and **Keyboard Open** views visually verified. Temporary audit tests and screenshots cleaned up.
+
+## ADR-067: Plain-English, Consumer-Friendly UX Copywriting Pass
+- **Date**: 2026-12-20
+- **Status**: Accepted
+
+### Context
+A full audit of all user-facing text across `ui/`, `service/`, `engine/`, `data/`, `security/`, and `social/` found lingering technical jargon (e.g., `"probing server capabilities"`, `"byte-range support"`, `"Personal Cloud Slicer"`, `"Desktop Mode"`, `"HTTP 403/404/416/429"`, `"DOUBLE_EXTENSION"`, `"MIME type"`, `"PK.." / "MZ.." / "ELF" / "DEX" / "shebang"`, `"og:video"`, `"OS sandboxing"`, `"Exempt App"`, `"Modem standby"`, `"Chunks saved on disk"`, `"SocketTimeoutException"` fallback leakage).
+
+### Decision
+Rewrote all visible strings strictly as display text (preserving all variable/function names, debug logs, and app logic) to be concise, warm, action-oriented, and free of developer jargon:
+- **Home & Composer (`MainActivity.kt`, `DualBoostDesignComponents.kt`, `MainUiState.kt`)**: `"Ready to boost"`, `"Ready with VPN"`, `"Mobile data paused"`, `"No internet connection"`, `"Not connected"`, `"Paused while roaming"`, `"Mobile data sleeping"`, `"Ready when needed"`, `"Secure"`, `"Link copied"`, `"Ready to paste"`, `"Tap Paste to add your link"`, `"On • Play while it downloads"`, `"Off • Fastest speed"`, `"Video found • Play while it downloads"`, `"Turns on automatically for videos"`, `"Connecting..."`, `"Safety check • Pause anytime • Secure links"`.
+- **Progress, Paused, Completed & Dialogs (`MainActivity.kt`, `DownloadModel.kt`, `ProbeStateMachine.kt`, `DualDownloaderEngine.kt`)**: `"Connecting to download..."`, `"Checking if we can speed this up..."`, `"Optimizing connection for faster speed..."`, `"Finding a faster route..."`, `"Dual-speed boost ready"`, `"Downloading on a single connection"`, `"Enhanced speed"`, `"Compatibility mode"`, `"Ready to watch • X ready"`, `"Preparing preview • X / Y"`, `"Wi-Fi only • Single connection"`, `"Mobile data only • Single connection"`, `"Combined speed"`, `"• Off"` inactive chips, `"Reconnecting..."` / `"Waiting for a steady connection..."`, `"Download complete"`, `"Download stopped"`, `"Progress saved"`, `"Saved"`, plain-English cancel/discard/background dialogs, and calmer battery/VPN/roaming/root banners (`"Keep downloads running"` / `"Allow"`).
+- **Errors & Notifications (`MainUiState.kt`, `DownloadForegroundService.kt`, `DownloadRepository.kt`, `SocialMediaResolver.kt`, `MainViewModel.kt`)**: Expanded `FriendlyErrorFormatter` to cover SSL/TLS, connect refused, cleartext, HTTP 401/403/404/416/429/5xx, EOF/reset/truncated, 2 TB limit, ContentResolver/storage errors, and raw Java exception fallback suppression; simplified all notification channel/title/body strings, clipboard/file snackbars, social resolver errors, and helper connectivity messages.
+- **Security Alert & Social Sheet (`SecurityThreatDialog.kt`, `ThreatDetectionEngine.kt`, `CloudThreatScanner.kt`, `SocialMediaModalSheet.kt`)**: Replaced `CRITICAL RISK • DOUBLE_EXTENSION` and binary signature terms with plain-English risk labels (`"High risk • Disguised file"`, `"Expected file:"`, `"Actually looks like:"`, `"Remove safely (Recommended)"`, `"Download anyway"`) and friendly video sheet copy (`"YouTube link found"`, `"Choose quality"`, `"Finding your video..."`, `"Couldn't load this video"`).
+- **Tests Updated**: `AccessibilityLabelsTddTest.kt`, `Seam4UrlAndErrorCopyTddTest.kt`, `CloudThreatScannerTest.kt`, `ExplicitStateMachinesPhase2Test.kt`, and `MainComposeUiTest.kt`.
+
+### Consequences
+- **Verification**: `491/491` JVM tests passing across `89` suites (`0` failures, `0` errors, `0` skipped), `compileDebugAndroidTestKotlin` clean, `lint` (`0` errors, `11` warnings), `app-release.apk` (`2,080,097` bytes) assembled and installed cleanly on Pixel 9 (`53201VDAQ00067`).
+- **Note**: Pixel 9 screen was locked/asleep during post-install screenshot capture, so live post-copy visual inspection and re-running `MainComposeUiTest` on hardware were not performed after the copy edit (both compiled and JVM-verified cleanly).
+
 
 
 

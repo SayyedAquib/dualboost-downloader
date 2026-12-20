@@ -13,9 +13,9 @@ enum class NetworkInterfaceType {
  * Replaces UI-side inference from `supportsRanges` and byte counters.
  */
 enum class DownloadChannelMode(val displayLabel: String) {
-    DUAL_CHANNEL("Aggregated Bandwidth"),
-    SINGLE_STREAM_WIFI("Single-Stream • Wi-Fi Only"),
-    SINGLE_STREAM_CELLULAR("Single-Stream • Cellular Only");
+    DUAL_CHANNEL("Combined speed"),
+    SINGLE_STREAM_WIFI("Wi-Fi only • Single connection"),
+    SINGLE_STREAM_CELLULAR("Mobile data only • Single connection");
 
     val isDualChannel: Boolean get() = this == DUAL_CHANNEL
 

@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import com.dualboost.downloader.data.DownloadState
+import com.dualboost.downloader.data.formatSpeed
 import com.dualboost.downloader.engine.DualDownloaderEngine
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -58,11 +59,11 @@ data class SequentialStreamUiState(
             val isAutoVideo = mode == SequentialStreamMode.AUTO && DualDownloaderEngine.isVideoFile(urlInput)
             val isActive = mode == SequentialStreamMode.FORCE_ON || isAutoVideo
             val statusText = when (mode) {
-                SequentialStreamMode.FORCE_ON -> "On • Downloads in order"
-                SequentialStreamMode.FORCE_OFF -> "Off • Maximum speed"
+                SequentialStreamMode.FORCE_ON -> "On • Play while it downloads"
+                SequentialStreamMode.FORCE_OFF -> "Off • Fastest speed"
                 SequentialStreamMode.AUTO -> {
-                    if (isAutoVideo) "Video detected • Ready to watch while downloading"
-                    else "Auto for video links"
+                    if (isAutoVideo) "Video found • Play while it downloads"
+                    else "Turns on automatically for videos"
                 }
             }
             return SequentialStreamUiState(
@@ -123,7 +124,7 @@ sealed class PrimaryActionUiState(
 ) {
     data class ReadyToBoost(val url: String) : PrimaryActionUiState("Boost Download", isEnabled = true)
     data class ReadyToResume(val url: String) : PrimaryActionUiState("Resume Download", isEnabled = true, isResumeStyle = true)
-    object Probing : PrimaryActionUiState("Probing Server...", isEnabled = false)
+    object Probing : PrimaryActionUiState("Connecting...", isEnabled = false)
     object Downloading : PrimaryActionUiState("Boost Download", isEnabled = false)
     data class DisabledInvalidUrl(val isResume: Boolean) : PrimaryActionUiState(
         label = if (isResume) "Resume Download" else "Boost Download",
@@ -414,6 +415,78 @@ fun resolveChannelAccentPair(
 }
 
 /**
+ * Controls which trailing button renders inside the URL input box so long links get full room.
+ */
+enum class UrlTrailingAction {
+    PASTE,
+    CLEAR
+}
+
+fun resolveUrlTrailingAction(rawInput: String): UrlTrailingAction =
+    if (rawInput.isBlank()) UrlTrailingAction.PASTE else UrlTrailingAction.CLEAR
+
+fun shouldTriggerKeyboardGo(state: DownloadState, rawInput: String): Boolean =
+    PrimaryActionUiState.resolve(state, rawInput).isEnabled
+
+fun formatSparklinePeakLabel(peakSpeedMBps: Double): String {
+    val safe = if (peakSpeedMBps.isFinite() && peakSpeedMBps > 0.0) peakSpeedMBps else 0.0
+    return "Peak ${formatSpeed(safe)}"
+}
+
+fun shouldAnimateBridgePulse(
+    isTransferring: Boolean,
+    animatorsEnabled: Boolean,
+    isWifiActive: Boolean,
+    isCellularActive: Boolean
+): Boolean = isTransferring && animatorsEnabled && (isWifiActive || isCellularActive)
+
+/**
+ * Plain-English TalkBack descriptions for custom visuals (radio cards, speed graph, progress track).
+ */
+fun buildNetworkCardAccessibilityLabel(
+    title: String,
+    subtitle: String,
+    isActive: Boolean,
+    signalLevel: Int
+): String {
+    val spokenSubtitle = subtitle.replace(" • ", ", ")
+    val statusSuffix = if (isActive) {
+        "signal ${signalLevel.coerceIn(0, 4)} of 4"
+    } else {
+        "off"
+    }
+    return "$title, $spokenSubtitle, $statusSuffix"
+}
+
+fun buildSparklineAccessibilityLabel(
+    wifiMBps: Double,
+    cellularMBps: Double,
+    peakMBps: Double,
+    wifiLabel: String = "Wi-Fi",
+    cellularLabel: String = "Cellular"
+): String {
+    val safePeak = if (peakMBps.isFinite() && peakMBps > 0.0) peakMBps else 0.0
+    return "Speed graph: $wifiLabel ${formatSpeed(wifiMBps)}, $cellularLabel ${formatSpeed(cellularMBps)}, peak ${formatSpeed(safePeak)}"
+}
+
+fun buildProgressAccessibilityLabel(
+    progress: Float,
+    wifiRatio: Float,
+    cellularRatio: Float,
+    wifiLabel: String = "Wi-Fi",
+    cellularLabel: String = "Cellular"
+): String {
+    val totalPct = (progress.coerceIn(0f, 1f) * 100f).toInt()
+    val ratioSum = wifiRatio + cellularRatio
+    if (!ratioSum.isFinite() || ratioSum <= 0f) {
+        return "Download progress $totalPct percent"
+    }
+    val wifiPct = Math.round((wifiRatio.coerceAtLeast(0f) / ratioSum) * 100f)
+    val cellPct = (100 - wifiPct).coerceIn(0, 100)
+    return "Download progress $totalPct percent: $wifiPct percent $wifiLabel, $cellPct percent $cellularLabel"
+}
+
+/**
  * Plain-English inline validation helper for the download link input field.
  */
 object UrlInputValidation {
@@ -421,11 +494,11 @@ object UrlInputValidation {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return null
         if (trimmed.startsWith("http://", ignoreCase = true)) {
-            return "Only HTTPS links are supported for security"
+            return "Use a secure link starting with https://"
         }
         val parsed = runCatching { trimmed.toHttpUrlOrNull() }.getOrNull()
         val isValidHttps = parsed != null && parsed.scheme.equals("https", ignoreCase = true)
-        return if (isValidHttps) null else "Enter a valid link starting with https://"
+        return if (isValidHttps) null else "Check the link — it should start with https://"
     }
 }
 
@@ -435,23 +508,43 @@ object UrlInputValidation {
 object FriendlyErrorFormatter {
     fun format(rawError: String): String {
         val cleaned = rawError.trim()
-        if (cleaned.isEmpty()) return "Download stopped unexpectedly. Tap Retry to try again."
+        if (cleaned.isEmpty()) return "Something stopped the download. Tap Retry to continue."
         val lower = cleaned.lowercase()
         return when {
             lower.contains("enospc") || lower.contains("no space left") ->
-                "Not enough storage space. Free up space and tap Retry."
+                "Not enough storage space. Free up some room and tap Retry."
             lower.contains("unknownhost") || lower.contains("unable to resolve host") ->
-                "Couldn't reach the server. Check your internet connection and tap Retry."
+                "Couldn't reach the website. Check your internet connection and tap Retry."
+            lower.contains("connectexception") || lower.contains("failed to connect") || lower.contains("connection refused") ->
+                "Couldn't connect right now. Check your internet connection and try again."
+            lower.contains("ssl") || lower.contains("tls") || lower.contains("certificate") || lower.contains("handshake") ->
+                "Couldn't open a secure connection. Check your phone's date, time, or network and try again."
+            lower.contains("cleartext") ->
+                "This link isn't secure. Please use a link starting with https://."
             lower.contains("timeout") || lower.contains("timed out") ->
-                "Connection timed out. Tap Retry to resume where it left off."
+                "The connection took too long. Check your internet and tap Retry to continue."
             lower.contains("416") || lower.contains("byte range") || lower.contains("range not satisfiable") ->
-                "This server blocked splitting. Tap Retry to continue cleanly."
+                "The website wouldn't let us continue where it stopped. Tap Retry to start fresh."
+            lower.contains("401") ->
+                "This file needs permission to download. Try getting a fresh link."
             lower.contains("403") ->
-                "This server blocked access (403). Try a fresh link or Retry."
-            lower.contains("404") ->
-                "File not found (404). Check that the link hasn't expired."
+                "Access to this file was blocked. Try opening the link in your browser or get a new link."
+            lower.contains("404") || lower.contains("filenotfound") ->
+                "We couldn't find this file. Check that the link hasn't expired."
             lower.contains("429") ->
-                "Too many requests (429). Wait a moment and tap Retry."
+                "Too many attempts right now. Wait a moment and tap Retry."
+            lower.contains("http 5") || lower.contains("code 5") || lower.contains("500") || lower.contains("502") || lower.contains("503") || lower.contains("504") ->
+                "The website is having trouble right now. Wait a moment and tap Retry."
+            lower.contains("eof") || lower.contains("unexpected end") || lower.contains("connection reset") || lower.contains("broken pipe") || lower.contains("truncated") ->
+                "The connection dropped before the file finished. Tap Retry to keep going."
+            lower.contains("file length mismatch") || lower.contains("incomplete") ->
+                "The file didn't finish saving properly. Tap Retry to complete it."
+            lower.contains("2 tb") || lower.contains("maximum supported") ->
+                "This file is too large to download here."
+            lower.contains("contentresolver") || lower.contains("outputstream") ->
+                "Couldn't save the file on your phone. Check storage permissions and try again."
+            lower.contains("exception") || lower.contains("socket") || lower.contains("protocol") || lower.contains("http ") || lower.contains("returned code") ->
+                "Something went wrong with the connection. Check your internet and tap Retry."
             else -> cleaned
         }
     }

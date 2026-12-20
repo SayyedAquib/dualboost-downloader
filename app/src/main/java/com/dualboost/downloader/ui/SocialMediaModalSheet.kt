@@ -2,7 +2,6 @@ package com.dualboost.downloader.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +24,7 @@ import com.dualboost.downloader.social.SocialPlatform
 import com.dualboost.downloader.ui.theme.DualBoostIcons
 import com.dualboost.downloader.ui.theme.DualBoostRadii
 import com.dualboost.downloader.ui.theme.DualBoostSurfaces
+import com.dualboost.downloader.ui.theme.LocalIsDarkTheme
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -40,7 +40,7 @@ fun SocialMediaModalSheet(
     if (state is SocialIntakeState.Idle) return
 
     val haptic = LocalHapticFeedback.current
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val qualityKey = (state as? SocialIntakeState.Ready)?.originalUrl ?: (state as? SocialIntakeState.Resolving)?.url
     var selectedQuality by remember(qualityKey) { mutableStateOf(MediaQuality.MAX) }
 
@@ -91,14 +91,14 @@ fun SocialMediaModalSheet(
 
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "${platform.displayName} Media Detected",
+                        text = "${platform.displayName} link found",
                         style = MaterialTheme.typography.titleLargeEmphasized,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Choose quality to accelerate over ${wifiDetails.shortLabel} + ${cellularGeneration.shortLabel}",
+                        text = "Pick a quality to download with ${wifiDetails.shortLabel} and ${cellularGeneration.shortLabel}",
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -138,7 +138,7 @@ fun SocialMediaModalSheet(
 
                     // Quality Selection Segmented List (Material 3 1.5.0 SegmentedListItem)
                     Text(
-                        text = "Select Download Quality",
+                        text = "Choose quality",
                         style = MaterialTheme.typography.labelMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth()
@@ -187,9 +187,9 @@ fun SocialMediaModalSheet(
                                 supportingContent = {
                                     Text(
                                         text = when (quality) {
-                                            MediaQuality.MAX -> "Best resolution with audio track when available"
-                                            MediaQuality.HD_720 -> "Faster download, ideal for mobile screens"
-                                            MediaQuality.AUDIO_ONLY -> "Extract audio track only (M4A / MP3)"
+                                            MediaQuality.MAX -> "Sharpest picture (with sound when available)"
+                                            MediaQuality.HD_720 -> "Good balance of speed and quality"
+                                            MediaQuality.AUDIO_ONLY -> "Sound only (M4A or MP3)"
                                         },
                                         style = MaterialTheme.typography.bodySmall
                                     )
@@ -298,12 +298,12 @@ fun SocialMediaModalSheet(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "Extracting High-Quality Stream...",
+                        text = "Finding your video...",
                         style = MaterialTheme.typography.titleMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Connecting to high-speed resolver for ${state.platform.displayName}...",
+                        text = "Getting the best download link from ${state.platform.displayName}.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -335,7 +335,7 @@ fun SocialMediaModalSheet(
                     }
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "Could Not Extract Stream",
+                        text = "Couldn't load this video",
                         style = MaterialTheme.typography.titleLargeEmphasized,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurface

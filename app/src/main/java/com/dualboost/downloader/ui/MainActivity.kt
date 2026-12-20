@@ -28,6 +28,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,9 +43,14 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +66,7 @@ import com.dualboost.downloader.ui.theme.DualBoostRadii
 import com.dualboost.downloader.ui.theme.DualBoostSurfaces
 import com.dualboost.downloader.ui.theme.DualBoostTheme
 import com.dualboost.downloader.ui.theme.ExpressiveTooltipIconButton
+import com.dualboost.downloader.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
@@ -167,7 +175,7 @@ class MainActivity : ComponentActivity() {
                 primaryClip.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
             } else null
             if (rawText.isNullOrBlank()) {
-                onMessage("Clipboard is empty")
+                onMessage("Nothing copied yet.")
                 viewModel.onClipboardStateChanged(false)
                 return
             }
@@ -176,14 +184,14 @@ class MainActivity : ComponentActivity() {
                 viewModel.onLinkReceived(extracted)
                 viewModel.onClipboardStateChanged(false)
             } else if (extracted.startsWith("http://", ignoreCase = true)) {
-                onMessage("Only HTTPS links are supported for security")
+                onMessage("Use a secure link starting with https://.")
                 viewModel.onClipboardStateChanged(false)
             } else {
-                onMessage("Clipboard does not contain a valid HTTPS URL")
+                onMessage("That doesn't look like a web link. Copy a link starting with https://.")
                 viewModel.onClipboardStateChanged(false)
             }
         } catch (e: Exception) {
-            onMessage("Cannot access clipboard: ${e.message}")
+            onMessage("Couldn't read what you copied. Try pasting it directly.")
         }
     }
 
@@ -211,7 +219,7 @@ class MainActivity : ComponentActivity() {
             val uri = contentUriString?.let { Uri.parse(it) } ?: run {
                 val file = File(filePath)
                 if (!file.exists()) {
-                    onMessage("File does not exist: $filePath")
+                    onMessage("This file couldn't be found. It may have been moved or deleted.")
                     return
                 }
                 FileProvider.getUriForFile(
@@ -232,7 +240,7 @@ class MainActivity : ComponentActivity() {
             }
             startActivity(intent)
         } catch (e: Exception) {
-            onMessage("Cannot open file: ${e.message}")
+            onMessage("No app on your phone can open this file.")
         }
     }
 
@@ -241,7 +249,7 @@ class MainActivity : ComponentActivity() {
             val uri = contentUriString?.let { Uri.parse(it) } ?: run {
                 val file = File(filePath)
                 if (!file.exists()) {
-                    onMessage("File does not exist: $filePath")
+                    onMessage("This file couldn't be found. It may have been moved or deleted.")
                     return
                 }
                 FileProvider.getUriForFile(
@@ -255,9 +263,9 @@ class MainActivity : ComponentActivity() {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(intent, "Share Downloaded File"))
+            startActivity(Intent.createChooser(intent, "Share file"))
         } catch (e: Exception) {
-            onMessage("Cannot share file: ${e.message}")
+            onMessage("Couldn't share this file right now. Please try again.")
         }
     }
 
@@ -287,10 +295,10 @@ class MainActivity : ComponentActivity() {
                     }
                     startActivity(viewIntent)
                 } else {
-                    onMessage("No Files app available to open Downloads folder")
+                    onMessage("Couldn't find a Files app to open your Downloads folder.")
                 }
             } catch (e: Exception) {
-                onMessage("Could not open Files app: ${e.message}")
+                onMessage("Couldn't open your Downloads folder right now.")
             }
         }
     }
@@ -308,6 +316,8 @@ fun MainScreen(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     val downloadState by viewModel.downloadState.collectAsState()
     val socialIntakeState by viewModel.socialIntakeState.collectAsState()
@@ -376,7 +386,7 @@ fun MainScreen(
         }
     }
 
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val currentPalette by viewModel.streamPalette.collectAsState()
     val materialPrimary = MaterialTheme.colorScheme.primary
     val materialTertiary = MaterialTheme.colorScheme.tertiary
@@ -452,17 +462,7 @@ fun MainScreen(
                 ) { state ->
                     when (state) {
                         is DownloadState.Idle -> {
-                            Text(
-                                text = "Wi-Fi + mobile data acceleration for HTTPS",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                            )
+                            // Intentionally empty: TrustCapabilitiesFooter grounds Idle cleanly without repeating "HTTPS".
                         }
 
                         is DownloadState.Probing -> {
@@ -530,7 +530,7 @@ fun MainScreen(
                                             val remainingBytes = kotlin.math.max(0L, state.totalBytes - state.downloadedBytes)
                                             val etaSubText = state.estimatedSecondsRemaining?.let {
                                                 "${com.dualboost.downloader.data.formatEta(it)} left • ${formatBytes(remainingBytes)} remaining"
-                                            } ?: if (remainingBytes > 0 && state.totalBytes > 0) "${formatBytes(remainingBytes)} remaining" else if (state.totalBytes <= 0) "Unknown file size" else "Finishing..."
+                                            } ?: if (remainingBytes > 0 && state.totalBytes > 0) "${formatBytes(remainingBytes)} remaining" else if (state.totalBytes <= 0) "Size unknown" else "Finishing..."
 
                                             Spacer(modifier = Modifier.height(2.dp))
                                             Text(
@@ -567,14 +567,14 @@ fun MainScreen(
                                         ) {
                                             if (state.isCloudSlicerActive) {
                                                 StatusPillBadge(
-                                                    label = "Cloud Slicer Active",
+                                                    label = "Enhanced speed",
                                                     iconRes = DualBoostIcons.Bolt,
                                                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                                                 )
                                             } else if (state.isDesktopSpoofed) {
                                                 StatusPillBadge(
-                                                    label = "Desktop Mode Active",
+                                                    label = "Compatibility mode",
                                                     iconRes = DualBoostIcons.Bolt,
                                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -589,8 +589,8 @@ fun MainScreen(
                                                     minOf(24 * 1024 * 1024L, maxOf(1024 * 1024L, (state.totalBytes.coerceAtLeast(0L) * 0.02).toLong()))
                                                 }
                                                 StatusPillBadge(
-                                                    label = if (isReady) "Stream Ready • ${formatBytes(state.contiguousPlayableBytes)} buffered"
-                                                    else "Buffering Stream • ${formatBytes(state.contiguousPlayableBytes)} / ${formatBytes(bufferTargetBytes)}",
+                                                    label = if (isReady) "Ready to watch • ${formatBytes(state.contiguousPlayableBytes)} ready"
+                                                    else "Preparing preview • ${formatBytes(state.contiguousPlayableBytes)} / ${formatBytes(bufferTargetBytes)}",
                                                     iconRes = if (isReady) DualBoostIcons.PlayCircleFilled else DualBoostIcons.PlayArrow,
                                                     containerColor = if (isReady) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
                                                     contentColor = if (isReady) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
@@ -607,7 +607,7 @@ fun MainScreen(
 
                                             if (!channelMode.isDualChannel) {
                                                 val singleStreamText = if (channelMode == DownloadChannelMode.SINGLE_STREAM_CELLULAR) {
-                                                    "Single-Stream • ${cellularGeneration.detailLabel}"
+                                                    "${cellularGeneration.shortLabel} only • Single connection"
                                                 } else {
                                                     channelMode.displayLabel
                                                 }
@@ -643,7 +643,9 @@ fun MainScreen(
                                             samples = sparkSamples,
                                             peakSpeedMBps = sparkPeak,
                                             wifiColor = wifiColor,
-                                            cellularColor = cellularColor
+                                            cellularColor = cellularColor,
+                                            wifiLabel = wifiDetails.shortLabel,
+                                            cellularLabel = cellularGeneration.shortLabel
                                         )
                                     }
 
@@ -660,7 +662,9 @@ fun MainScreen(
                                         wifiColor = wifiColor,
                                         cellularColor = cellularColor,
                                         trackColor = DualBoostSurfaces.pill(),
-                                        height = 11.dp
+                                        height = 11.dp,
+                                        wifiLabel = wifiDetails.shortLabel,
+                                        cellularLabel = cellularGeneration.shortLabel
                                     )
 
                                     Spacer(modifier = Modifier.height(12.dp))
@@ -675,7 +679,7 @@ fun MainScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         ChannelTelemetryPill(
-                                            label = if (isWifiInactiveInSingleStream) "${wifiDetails.shortLabel} (Inactive)" else "${wifiDetails.shortLabel} • ${com.dualboost.downloader.data.formatSpeed(state.wifiSpeedMBps)}",
+                                            label = if (isWifiInactiveInSingleStream) "${wifiDetails.shortLabel} • Off" else "${wifiDetails.shortLabel} • ${com.dualboost.downloader.data.formatSpeed(state.wifiSpeedMBps)}",
                                             iconRes = DualBoostIcons.Wifi,
                                             dotColor = wifiColor,
                                             isActive = !isWifiInactiveInSingleStream,
@@ -684,7 +688,7 @@ fun MainScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                         ChannelTelemetryPill(
-                                            label = if (isCellularInactiveInSingleStream) "$cellTypeLabel (Inactive)" else "$cellTypeLabel • ${com.dualboost.downloader.data.formatSpeed(state.cellularSpeedMBps)}",
+                                            label = if (isCellularInactiveInSingleStream) "$cellTypeLabel • Off" else "$cellTypeLabel • ${com.dualboost.downloader.data.formatSpeed(state.cellularSpeedMBps)}",
                                             iconRes = DualBoostIcons.SignalCellularAlt,
                                             dotColor = cellularColor,
                                             isActive = !isCellularInactiveInSingleStream,
@@ -725,15 +729,15 @@ fun MainScreen(
                                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                             onOpenFile(state.filePath, state.contentUriString)
                                                         },
-                                                        shapes = ButtonDefaults.shapes(),
+                                                        shape = DualBoostRadii.Control,
                                                         interactionSource = previewInteraction,
                                                         modifier = Modifier
                                                             .weight(1.25f)
                                                             .animateWidth(previewInteraction, compressionLimit = 8.dp)
                                                             .height(48.dp),
                                                         colors = ButtonDefaults.buttonColors(
-                                                            containerColor = MaterialTheme.colorScheme.primary,
-                                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                                            containerColor = wifiColor,
+                                                            contentColor = primaryButtonFg
                                                         ),
                                                         contentPadding = PaddingValues(horizontal = 8.dp)
                                                     ) {
@@ -772,7 +776,7 @@ fun MainScreen(
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         viewModel.pauseDownload()
                                                     },
-                                                    shapes = ButtonDefaults.shapes(),
+                                                    shape = DualBoostRadii.Control,
                                                     interactionSource = pauseInteraction,
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -808,7 +812,7 @@ fun MainScreen(
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         viewModel.openCancelOrDiscardDialog(fileName = state.fileName, isPaused = false)
                                                     },
-                                                    shapes = ButtonDefaults.shapes(),
+                                                    shape = DualBoostRadii.Control,
                                                     interactionSource = cancelInteraction,
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -844,36 +848,44 @@ fun MainScreen(
                         is DownloadState.AutoRecovering -> {
                             Surface(
                                 shape = DualBoostRadii.Card,
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                color = cardColor,
                                 border = DualBoostSurfaces.accentCardBorder(cellularColor),
                                 shadowElevation = cardShadow,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.padding(20.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        LoadingIndicator(
-                                            modifier = Modifier.size(30.dp),
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                Box(
+                                    modifier = Modifier.background(
+                                        Brush.verticalGradient(
+                                            listOf(cellularColor.copy(alpha = if (isDark) 0.12f else 0.06f), Color.Transparent)
                                         )
-                                        Spacer(modifier = Modifier.width(12.dp))
+                                    )
+                                ) {
+                                    Column(modifier = Modifier.padding(20.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            LoadingIndicator(
+                                                modifier = Modifier.size(30.dp),
+                                                color = cellularColor
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Text(
+                                                text = "Reconnecting...",
+                                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
                                         Text(
-                                            text = "Auto-Recovering Network",
-                                            style = MaterialTheme.typography.titleMediumEmphasized,
-                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                            text = "${state.message} (Try ${state.retryAttempt})",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        LinearWavyProgressIndicator(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            color = cellularColor,
+                                            trackColor = DualBoostSurfaces.pill()
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
-                                        text = "${state.message} (Retry attempt #${state.retryAttempt})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
-                                    )
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    LinearWavyProgressIndicator(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        trackColor = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.22f)
-                                    )
                                 }
                             }
                         }
@@ -881,103 +893,113 @@ fun MainScreen(
                         is DownloadState.Completed -> {
                             Surface(
                                 shape = DualBoostRadii.Card,
-                                color = MaterialTheme.colorScheme.primaryContainer,
+                                color = cardColor,
                                 border = DualBoostSurfaces.accentCardBorder(wifiColor),
                                 shadowElevation = cardShadow,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.padding(20.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Surface(
-                                            shape = MaterialShapes.Cookie9Sided.toShape(),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(48.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    painter = painterResource(DualBoostIcons.Check),
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                                    modifier = Modifier.size(24.dp)
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.width(14.dp))
-                                        Column {
-                                            Text(
-                                                text = "Download Complete!",
-                                                style = MaterialTheme.typography.titleMediumEmphasized,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                            val avgSpeedText = if (state.averageSpeedMBps > 0.0) " at ${com.dualboost.downloader.data.formatSpeed(state.averageSpeedMBps)} avg" else ""
-                                            val dualChannelText = if (state.isDualChannel) " • ${wifiDetails.shortLabel} + ${cellularGeneration.shortLabel}" else ""
-                                            Text(
-                                                text = "${formatBytes(state.totalBytes)} in ${formatDuration(state.durationSeconds)}$avgSpeedText$dualChannelText",
-                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                            )
-                                            val mobileUsageCompleted = formatMobileDataUsage(state.cellularDownloadedBytes)
-                                            if (mobileUsageCompleted != null) {
-                                                Text(
-                                                    text = mobileUsageCompleted,
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    Surface(
-                                        shape = DualBoostRadii.Control,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.07f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.09f)),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                                            Text(
-                                                text = cleanDisplayName(state.fileName),
-                                                style = MaterialTheme.typography.titleSmallEmphasized,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    painter = painterResource(DualBoostIcons.Folder),
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                val savedLabel = remember(state.filePath, state.contentUriString) {
-                                                    val parent = File(state.filePath).parentFile?.name
-                                                    when {
-                                                        !state.contentUriString.isNullOrBlank() -> "Saved to Downloads"
-                                                        !parent.isNullOrBlank() && parent.equals("Download", ignoreCase = true) -> "Saved to Downloads"
-                                                        !parent.isNullOrBlank() -> "Saved to $parent"
-                                                        else -> "Saved to device storage"
-                                                    }
-                                                }
-                                                Text(
-                                                    text = savedLabel,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(16.dp))
-
-                                    DownloadCompletedActions(
-                                        filePath = state.filePath,
-                                        contentUriString = state.contentUriString,
-                                        onOpenFile = onOpenFile,
-                                        onOpenFileLocation = onOpenFileLocation,
-                                        onShareFile = onShareFile
+                                Box(
+                                    modifier = Modifier.background(
+                                        Brush.verticalGradient(
+                                            listOf(wifiColor.copy(alpha = if (isDark) 0.13f else 0.065f), Color.Transparent)
+                                        )
                                     )
+                                ) {
+                                    Column(modifier = Modifier.padding(20.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Surface(
+                                                shape = MaterialShapes.Cookie9Sided.toShape(),
+                                                color = wifiColor,
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        painter = painterResource(DualBoostIcons.Check),
+                                                        contentDescription = null,
+                                                        tint = primaryButtonFg,
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(14.dp))
+                                            Column {
+                                                Text(
+                                                    text = "Download complete",
+                                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                val avgSpeedText = if (state.averageSpeedMBps > 0.0) " at ${com.dualboost.downloader.data.formatSpeed(state.averageSpeedMBps)} avg" else ""
+                                                val dualChannelText = if (state.isDualChannel) " • ${wifiDetails.shortLabel} + ${cellularGeneration.shortLabel}" else ""
+                                                Text(
+                                                    text = "${formatBytes(state.totalBytes)} in ${formatDuration(state.durationSeconds)}$avgSpeedText$dualChannelText",
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                val mobileUsageCompleted = formatMobileDataUsage(state.cellularDownloadedBytes)
+                                                if (mobileUsageCompleted != null) {
+                                                    Text(
+                                                        text = mobileUsageCompleted,
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(16.dp))
+                                        Surface(
+                                            shape = DualBoostRadii.Inset,
+                                            color = insetWellColor,
+                                            border = DualBoostSurfaces.subtleControlBorder(),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                                Text(
+                                                    text = cleanDisplayName(state.fileName),
+                                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(
+                                                        painter = painterResource(DualBoostIcons.Folder),
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    val savedLabel = remember(state.filePath, state.contentUriString) {
+                                                        val parent = File(state.filePath).parentFile?.name
+                                                        when {
+                                                            !state.contentUriString.isNullOrBlank() -> "Saved to Downloads"
+                                                            !parent.isNullOrBlank() && parent.equals("Download", ignoreCase = true) -> "Saved to Downloads"
+                                                            !parent.isNullOrBlank() -> "Saved to $parent"
+                                                            else -> "Saved to device storage"
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = savedLabel,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(16.dp))
+
+                                        DownloadCompletedActions(
+                                            filePath = state.filePath,
+                                            contentUriString = state.contentUriString,
+                                            onOpenFile = onOpenFile,
+                                            onOpenFileLocation = onOpenFileLocation,
+                                            onShareFile = onShareFile,
+                                            primaryContainerColor = wifiColor,
+                                            primaryContentColor = primaryButtonFg
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1002,7 +1024,7 @@ fun MainScreen(
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
-                                        text = "Download blocked — review security alert to discard or override.",
+                                        text = "Download blocked for your safety. Review the alert to remove or continue.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )
@@ -1036,7 +1058,7 @@ fun MainScreen(
                                         }
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Text(
-                                            text = "Download Interrupted",
+                                            text = "Download stopped",
                                             style = MaterialTheme.typography.titleMediumEmphasized,
                                             color = MaterialTheme.colorScheme.onErrorContainer
                                         )
@@ -1062,7 +1084,7 @@ fun MainScreen(
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         viewModel.retryDownload()
                                                     },
-                                                    shapes = ButtonDefaults.shapes(),
+                                                    shape = DualBoostRadii.Control,
                                                     interactionSource = retryInteraction,
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -1096,7 +1118,7 @@ fun MainScreen(
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         viewModel.resetToIdle()
                                                     },
-                                                    shapes = ButtonDefaults.shapes(),
+                                                    shape = DualBoostRadii.Control,
                                                     interactionSource = dismissInteraction,
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -1197,14 +1219,14 @@ fun MainScreen(
                                         ) {
                                             if (state.isCloudSlicerActive) {
                                                 StatusPillBadge(
-                                                    label = "Cloud Slicer",
+                                                    label = "Enhanced speed",
                                                     iconRes = DualBoostIcons.Bolt,
                                                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                                                 )
                                             } else if (state.isDesktopSpoofed) {
                                                 StatusPillBadge(
-                                                    label = "Desktop Mode",
+                                                    label = "Compatibility mode",
                                                     iconRes = DualBoostIcons.Bolt,
                                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -1237,12 +1259,12 @@ fun MainScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = if (state.totalBytes > 0) "${formatBytes(state.downloadedBytes)} of ${formatBytes(state.totalBytes)}" else "Chunks saved on disk",
+                                            text = if (state.totalBytes > 0) "${formatBytes(state.downloadedBytes)} of ${formatBytes(state.totalBytes)}" else "Progress saved",
                                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = "Saved on disk",
+                                            text = "Saved",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
                                         )
@@ -1264,8 +1286,12 @@ fun MainScreen(
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         viewModel.startDownload(if (state.url.isNotBlank()) state.url else viewModel.urlInput.value)
                                                     },
-                                                    shapes = ButtonDefaults.shapes(),
+                                                    shape = DualBoostRadii.Control,
                                                     interactionSource = resumeInteraction,
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = wifiColor,
+                                                        contentColor = primaryButtonFg
+                                                    ),
                                                     modifier = Modifier
                                                         .weight(1.15f)
                                                         .animateWidth(resumeInteraction, compressionLimit = 8.dp)
@@ -1295,7 +1321,7 @@ fun MainScreen(
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         viewModel.openCancelOrDiscardDialog(fileName = state.fileName, isPaused = true)
                                                     },
-                                                    shapes = ButtonDefaults.shapes(),
+                                                    shape = DualBoostRadii.Control,
                                                     interactionSource = discardInteraction,
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -1355,7 +1381,7 @@ fun MainScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = "Root environment detected: OS sandboxing may be bypassed by privileged root processes.",
+                            text = "This phone appears modified, so normal Android app protections may be reduced.",
                             style = MaterialTheme.typography.labelMediumEmphasized,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
@@ -1387,14 +1413,14 @@ fun MainScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Battery Optimization Warning",
+                                text = "Keep downloads running",
                                 style = MaterialTheme.typography.titleSmallEmphasized,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Background restrictions may stop downloads when your screen turns off. Exempt DualBoost for uninterrupted multi-channel transfers.",
+                            text = "Battery saver may pause downloads when your screen locks. Allow DualBoost to run in the background so large files finish smoothly.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.88f)
                         )
@@ -1456,14 +1482,14 @@ fun MainScreen(
                                         contentPadding = ButtonDefaults.ExtraSmallContentPadding
                                     ) {
                                         Text(
-                                            text = "Exempt App",
+                                            text = "Allow",
                                             style = MaterialTheme.typography.labelMediumEmphasized
                                         )
                                     }
                                 },
                                 menuContent = { menuState ->
                                     DropdownMenuItem(
-                                        text = { Text("Exempt App") },
+                                        text = { Text("Allow") },
                                         leadingIcon = { Icon(painter = painterResource(DualBoostIcons.BatteryAlert), contentDescription = null) },
                                         onClick = {
                                             menuState.dismiss()
@@ -1504,12 +1530,12 @@ fun MainScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "VPN Active: Secure Multi-Stream Mode",
+                                text = "VPN is on",
                                 style = MaterialTheme.typography.labelMediumEmphasized,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                             Text(
-                                text = "Downloads route through your encrypted VPN tunnel to preserve privacy.",
+                                text = "Your download stays inside your VPN connection to protect your privacy.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
                             )
@@ -1545,12 +1571,12 @@ fun MainScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "Data Roaming Active: Mobile Data Paused",
+                                text = "Mobile data paused (roaming)",
                                 style = MaterialTheme.typography.labelMediumEmphasized,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                             Text(
-                                text = "Cellular aggregation paused to safeguard against roaming charges.",
+                                text = "We paused mobile data so you won't get roaming charges.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
                             )
@@ -1564,15 +1590,15 @@ fun MainScreen(
             val readinessIsWarning: Boolean
             when {
                 isRoamingActive -> {
-                    readinessLabel = "Roaming guard active"
+                    readinessLabel = "Mobile data paused"
                     readinessIsWarning = true
                 }
                 isVpnActive && wifiAvailable && cellularAvailable -> {
-                    readinessLabel = "VPN dual-stream ready"
+                    readinessLabel = "Ready with VPN"
                     readinessIsWarning = false
                 }
                 wifiAvailable && cellularAvailable -> {
-                    readinessLabel = "Dual-channel ready"
+                    readinessLabel = "Ready to boost"
                     readinessIsWarning = false
                 }
                 wifiAvailable -> {
@@ -1584,7 +1610,7 @@ fun MainScreen(
                     readinessIsWarning = false
                 }
                 else -> {
-                    readinessLabel = "No network connected"
+                    readinessLabel = "No internet connection"
                     readinessIsWarning = true
                 }
             }
@@ -1616,18 +1642,18 @@ fun MainScreen(
                     else -> signalQualityWord(wifiSignalLevel)
                 }
             } else {
-                "Disconnected"
+                "Not connected"
             }
             val cellularTitle = cellularGeneration.detailLabel
             val cellularSubtitle = when {
-                isRoamingActive -> "Roaming (Paused)"
+                isRoamingActive -> "Paused while roaming"
                 cellularAvailable -> {
                     val carrier = cellularCarrierName?.takeIf { it.isNotBlank() }
                     if (carrier != null) "$carrier • ${signalQualityWord(cellularSignalLevel)}"
                     else signalQualityWord(cellularSignalLevel)
                 }
-                isModemStandbyDetected -> "Modem standby"
-                else -> "Standby"
+                isModemStandbyDetected -> "Mobile data sleeping"
+                else -> "Ready when needed"
             }
 
             if (isTwoPane) {
@@ -1724,7 +1750,7 @@ fun MainScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         StatusPillBadge(
-                            label = "HTTPS",
+                            label = "Secure",
                             containerColor = insetWellColor,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             border = DualBoostSurfaces.subtleControlBorder()
@@ -1765,12 +1791,12 @@ fun MainScreen(
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column {
                                         Text(
-                                            text = if (clipboardUrl != null) "Link in clipboard" else "Clipboard link ready",
+                                            text = if (clipboardUrl != null) "Link copied" else "Ready to paste",
                                             style = MaterialTheme.typography.labelMediumEmphasized,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = clipboardUrl ?: "Tap Paste to import",
+                                            text = clipboardUrl ?: "Tap Paste to add your link",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -1789,9 +1815,9 @@ fun MainScreen(
                                                 onPasteFromClipboard()
                                             }
                                         },
-                                        shapes = ButtonDefaults.shapesFor(ButtonDefaults.ExtraSmallContainerHeight),
-                                        contentPadding = ButtonDefaults.ExtraSmallContentPadding,
-                                        modifier = Modifier.heightIn(min = ButtonDefaults.ExtraSmallContainerHeight),
+                                        shape = DualBoostRadii.Chip,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.heightIn(min = 34.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = wifiColor,
                                             contentColor = primaryButtonFg
@@ -1816,12 +1842,36 @@ fun MainScreen(
                     }
 
                     val urlHint = UrlInputValidation.resolve(urlInput)
+                    val trailingAction = resolveUrlTrailingAction(urlInput)
+                    LaunchedEffect(urlHint != null) {
+                        if (urlHint != null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                    val triggerKeyboardGo: () -> Unit = {
+                        if (shouldTriggerKeyboardGo(downloadState, urlInput)) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            viewModel.startDownload()
+                        } else if (urlHint != null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
                     OutlinedTextField(
                         value = urlInput,
                         onValueChange = { viewModel.onUrlChanged(it) },
                         label = { Text("Download Link") },
                         placeholder = { Text("https://example.com/file.zip") },
                         isError = urlHint != null,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Go,
+                            autoCorrectEnabled = false
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onGo = { triggerKeyboardGo() }
+                        ),
                         leadingIcon = {
                             Icon(
                                 painter = painterResource(DualBoostIcons.Link),
@@ -1831,47 +1881,56 @@ fun MainScreen(
                             )
                         },
                         trailingIcon = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(end = 4.dp)
-                            ) {
-                                if (urlInput.isNotBlank()) {
-                                    ExpressiveTooltipIconButton(
-                                        tooltip = "Clear link",
-                                        onClick = { viewModel.clearUrl() }
+                            when (trailingAction) {
+                                UrlTrailingAction.CLEAR -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(end = 4.dp)
+                                            .size(48.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            painter = painterResource(DualBoostIcons.Close),
-                                            contentDescription = "Clear",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        ExpressiveTooltipIconButton(
+                                            tooltip = "Clear link",
+                                            onClick = { viewModel.clearUrl() },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(DualBoostIcons.Close),
+                                                contentDescription = "Clear",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
                                     }
                                 }
-                                Box(
-                                    modifier = Modifier.size(48.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Surface(
-                                        shape = DualBoostRadii.Chip,
-                                        color = wifiColor.copy(alpha = if (isDark) 0.14f else 0.10f),
-                                        border = BorderStroke(1.dp, wifiColor.copy(alpha = if (isDark) 0.24f else 0.18f)),
-                                        modifier = Modifier.size(34.dp)
-                                    ) {}
-                                    ExpressiveTooltipIconButton(
-                                        tooltip = "Paste from clipboard",
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onPasteFromClipboard()
-                                        },
-                                        modifier = Modifier.size(48.dp)
+                                UrlTrailingAction.PASTE -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(end = 4.dp)
+                                            .size(48.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            painter = painterResource(DualBoostIcons.ContentPaste),
-                                            contentDescription = "Paste from clipboard",
-                                            tint = wifiColor,
-                                            modifier = Modifier.size(17.dp)
-                                        )
+                                        Surface(
+                                            shape = DualBoostRadii.Chip,
+                                            color = wifiColor.copy(alpha = if (isDark) 0.14f else 0.10f),
+                                            border = BorderStroke(1.dp, wifiColor.copy(alpha = if (isDark) 0.24f else 0.18f)),
+                                            modifier = Modifier.size(34.dp)
+                                        ) {}
+                                        ExpressiveTooltipIconButton(
+                                            tooltip = "Paste from clipboard",
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onPasteFromClipboard()
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(DualBoostIcons.ContentPaste),
+                                                contentDescription = "Paste from clipboard",
+                                                tint = wifiColor,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2028,6 +2087,8 @@ fun MainScreen(
                         onClick = {
                             if (urlInput.isNotBlank()) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
                                 viewModel.startDownload()
                             }
                         },
@@ -2076,9 +2137,7 @@ fun MainScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         bannersAndTilesPane()
-                        Spacer(modifier = Modifier.height(12.dp))
-                        statusPane()
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                         TrustCapabilitiesFooter()
                     }
                     Column(
@@ -2139,8 +2198,6 @@ fun MainScreen(
                         modifier = Modifier.padding(horizontal = 2.dp)
                     )
                     composerPane()
-                    Spacer(modifier = Modifier.height(20.dp))
-                    statusPane()
                     Spacer(modifier = Modifier.weight(1f, fill = true))
                     Spacer(modifier = Modifier.height(24.dp))
                     TrustCapabilitiesFooter()
@@ -2194,7 +2251,7 @@ fun MainScreen(
                 },
                 title = {
                     Text(
-                        text = if (isPausedDialog) "Discard Paused Download?" else "Cancel Download?",
+                        text = if (isPausedDialog) "Remove paused download?" else "Cancel this download?",
                         style = MaterialTheme.typography.titleLargeEmphasized,
                         textAlign = TextAlign.Center
                     )
@@ -2202,9 +2259,9 @@ fun MainScreen(
                 text = {
                     Text(
                         text = if (isPausedDialog) {
-                            "Are you sure you want to discard this paused download? All partial data on disk will be deleted."
+                            "This removes the unfinished file and frees up space on your phone."
                         } else {
-                            "Are you sure you want to cancel and delete this download? All downloaded data will be removed."
+                            "This stops the download and deletes what has downloaded so far."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2223,7 +2280,7 @@ fun MainScreen(
                         )
                     ) {
                         Text(
-                            text = if (isPausedDialog) "Yes, Discard" else "Yes, Cancel",
+                            text = if (isPausedDialog) "Remove" else "Cancel download",
                             style = MaterialTheme.typography.labelLargeEmphasized
                         )
                     }
@@ -2234,7 +2291,7 @@ fun MainScreen(
                         shapes = ButtonDefaults.shapes()
                     ) {
                         Text(
-                            text = if (isPausedDialog) "Keep Paused" else "Keep Downloading",
+                            text = if (isPausedDialog) "Keep" else "Keep going",
                             style = MaterialTheme.typography.labelLargeEmphasized
                         )
                     }
@@ -2264,14 +2321,14 @@ fun MainScreen(
                 },
                 title = {
                     Text(
-                        text = "Download In Progress",
+                        text = "Keep downloading?",
                         style = MaterialTheme.typography.titleLargeEmphasized,
                         textAlign = TextAlign.Center
                     )
                 },
                 text = {
                     Text(
-                        text = "A transfer is actively downloading in the foreground. Would you like to minimize to background and keep downloading, or cancel the transfer?",
+                        text = "Your file is still downloading. You can keep it running in the background or cancel it now.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2284,7 +2341,7 @@ fun MainScreen(
                         },
                         shapes = ButtonDefaults.shapes()
                     ) {
-                        Text("Minimize to Background", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text("Keep in background", style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                 },
                 dismissButton = {
@@ -2299,7 +2356,7 @@ fun MainScreen(
                         ),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
                     ) {
-                        Text("Cancel Download", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text("Cancel download", style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                 },
                 containerColor = DualBoostSurfaces.dialog(),
@@ -2346,7 +2403,7 @@ fun NetworkCard(
     shadowElevation: androidx.compose.ui.unit.Dp = 0.dp,
     compact: Boolean = false
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = LocalIsDarkTheme.current
     val baseCard = if (isActive) DualBoostSurfaces.card() else DualBoostSurfaces.standbyTile()
     val tileContainerColor by animateColorAsState(
         targetValue = baseCard,
@@ -2363,8 +2420,15 @@ fun NetworkCard(
     val washTopColor = if (isActive) accentColor.copy(alpha = if (isDark) 0.10f else 0.055f) else Color.Transparent
     val cardShape = if (compact) DualBoostRadii.CompactCard else DualBoostRadii.Card
 
+    val a11yLabel = buildNetworkCardAccessibilityLabel(
+        title = title,
+        subtitle = subtitle,
+        isActive = isActive,
+        signalLevel = signalLevel
+    )
+
     Surface(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) { contentDescription = a11yLabel },
         shape = cardShape,
         color = tileContainerColor,
         border = borderStroke ?: DualBoostSurfaces.subtleControlBorder(),
@@ -2516,9 +2580,14 @@ fun DownloadCompletedActions(
     onOpenFile: (String, String?) -> Unit,
     onOpenFileLocation: (String, String?) -> Unit,
     onShareFile: (String, String?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    primaryContainerColor: Color = MaterialTheme.colorScheme.primary,
+    primaryContentColor: Color = MaterialTheme.colorScheme.onPrimary
 ) {
     val haptic = LocalHapticFeedback.current
+    val secondaryBg = DualBoostSurfaces.insetWell()
+    val secondaryBorder = DualBoostSurfaces.subtleControlBorder()
+    val secondaryFg = MaterialTheme.colorScheme.onSurface
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -2536,8 +2605,8 @@ fun DownloadCompletedActions(
                 .height(48.dp)
                 .semantics(mergeDescendants = true) {},
             colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
+                containerColor = primaryContainerColor,
+                contentColor = primaryContentColor
             )
         ) {
             Icon(painter = painterResource(DualBoostIcons.PlayArrow), contentDescription = null, modifier = Modifier.size(20.dp))
@@ -2563,7 +2632,8 @@ fun DownloadCompletedActions(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenFileLocation(filePath, contentUriString)
                         },
-                        shapes = ButtonDefaults.shapes(),
+                        shape = DualBoostRadii.Control,
+                        border = secondaryBorder,
                         interactionSource = filesInteraction,
                         modifier = Modifier
                             .weight(1f)
@@ -2571,8 +2641,8 @@ fun DownloadCompletedActions(
                             .height(44.dp)
                             .semantics(mergeDescendants = true) {},
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.11f),
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            containerColor = secondaryBg,
+                            contentColor = secondaryFg
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp)
                     ) {
@@ -2606,7 +2676,8 @@ fun DownloadCompletedActions(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onShareFile(filePath, contentUriString)
                         },
-                        shapes = ButtonDefaults.shapes(),
+                        shape = DualBoostRadii.Control,
+                        border = secondaryBorder,
                         interactionSource = shareInteraction,
                         modifier = Modifier
                             .weight(1f)
@@ -2614,8 +2685,8 @@ fun DownloadCompletedActions(
                             .height(44.dp)
                             .semantics(mergeDescendants = true) {},
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.11f),
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            containerColor = secondaryBg,
+                            contentColor = secondaryFg
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp)
                     ) {

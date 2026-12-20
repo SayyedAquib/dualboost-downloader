@@ -74,7 +74,7 @@ class CloudThreatScannerTest {
         assertTrue("Flagged URL should be identified as threat", result.isThreat)
         assertEquals(ThreatType.CLOUD_FLAGGED_MALWARE, result.threatType)
         assertEquals(ThreatSeverity.CRITICAL, result.severity)
-        assertTrue(result.description.contains("MALWARE", ignoreCase = true))
+        assertTrue(result.description.contains("unsafe", ignoreCase = true))
     }
 
     @Test

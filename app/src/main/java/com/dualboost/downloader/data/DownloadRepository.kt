@@ -284,7 +284,7 @@ class DownloadRepository(
         }
         val cleanBase = rawUrl.trim().trimEnd('/')
         if (cleanBase.isBlank()) {
-            val emptyErr = WorkerTestStatus.Error("Worker URL cannot be empty")
+            val emptyErr = WorkerTestStatus.Error("Enter a helper link first.")
             _workerTestStatus.value = emptyErr
             isTestingWorker.set(false)
             return emptyErr
@@ -318,20 +318,20 @@ class DownloadRepository(
                         if (resp.isSuccessful) {
                             val body = resp.body?.string() ?: ""
                             if (body.contains("DualBoost Cloud Slicer")) {
-                                WorkerTestStatus.Success("Worker is live and verified! Ready to slice streams.")
+                                WorkerTestStatus.Success("Speed helper is connected and ready.")
                             } else {
-                                WorkerTestStatus.Success("Connected (HTTP ${resp.code})")
+                                WorkerTestStatus.Success("Connected.")
                             }
                         } else if (resp.code == 401) {
-                            WorkerTestStatus.Error("HTTP 401: Unauthorized on worker /health endpoint.")
+                            WorkerTestStatus.Error("Access denied. Check your saved key and try again.")
                         } else {
-                            WorkerTestStatus.Error("Worker returned HTTP ${resp.code}")
+                            WorkerTestStatus.Error("Couldn't reach the speed helper. Check the link and try again.")
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    WorkerTestStatus.Error("Connection failed: ${e.message ?: "Unknown error"}")
+                    WorkerTestStatus.Error("Couldn't connect. Check your internet and try again.")
                 }
             }
             _workerTestStatus.value = result

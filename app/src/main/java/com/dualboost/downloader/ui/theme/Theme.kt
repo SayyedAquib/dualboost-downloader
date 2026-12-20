@@ -6,15 +6,21 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dualboost.downloader.R
 import com.dualboost.downloader.ui.StudioSurfaceColors
 import com.dualboost.downloader.ui.resolveStudioSurfaceColors
 
@@ -131,7 +137,29 @@ internal val DualBoostShapes = Shapes(
     extraExtraLarge = ShapeDefaults.ExtraExtraLarge
 )
 
-private val BaseFontFamily = FontFamily.SansSerif
+@OptIn(ExperimentalTextApi::class)
+private val BaseFontFamily = FontFamily(
+    Font(
+        resId = R.font.plus_jakarta_sans,
+        weight = FontWeight.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(400))
+    ),
+    Font(
+        resId = R.font.plus_jakarta_sans,
+        weight = FontWeight.Medium,
+        variationSettings = FontVariation.Settings(FontVariation.weight(500))
+    ),
+    Font(
+        resId = R.font.plus_jakarta_sans,
+        weight = FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600))
+    ),
+    Font(
+        resId = R.font.plus_jakarta_sans,
+        weight = FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700))
+    )
+)
 
 internal val DualBoostTypography = Typography(
     displaySmall = TextStyle(
@@ -284,6 +312,8 @@ object DualBoostRadii {
     val Chip = RoundedCornerShape(10.dp)
 }
 
+val LocalIsDarkTheme = compositionLocalOf { false }
+
 /**
  * Calibrated studio surface & hairline helpers for both Obsidian Dark and Porcelain Light modes.
  */
@@ -291,7 +321,7 @@ object DualBoostSurfaces {
     @Composable
     @ReadOnlyComposable
     fun current(): StudioSurfaceColors {
-        return resolveStudioSurfaceColors(isDark = isSystemInDarkTheme(), scheme = MaterialTheme.colorScheme)
+        return resolveStudioSurfaceColors(isDark = LocalIsDarkTheme.current, scheme = MaterialTheme.colorScheme)
     }
 
     @Composable
@@ -339,7 +369,7 @@ object DualBoostSurfaces {
     @Composable
     @ReadOnlyComposable
     fun accentCardBorder(accent: Color): BorderStroke {
-        val isDark = isSystemInDarkTheme()
+        val isDark = LocalIsDarkTheme.current
         return BorderStroke(
             width = 1.dp,
             brush = Brush.verticalGradient(
@@ -354,7 +384,7 @@ object DualBoostSurfaces {
     @Composable
     @ReadOnlyComposable
     fun subtleControlBorder(): BorderStroke {
-        val isDark = isSystemInDarkTheme()
+        val isDark = LocalIsDarkTheme.current
         val c = if (isDark) Color.White.copy(alpha = 0.09f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
         return BorderStroke(width = 1.dp, color = c)
     }
@@ -400,11 +430,13 @@ fun DualBoostTheme(
         else -> LightColorScheme
     }
 
-    MaterialExpressiveTheme(
-        colorScheme = colorScheme,
-        motionScheme = MotionScheme.expressive(),
-        shapes = DualBoostShapes,
-        typography = DualBoostTypography,
-        content = content
-    )
+    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
+        MaterialExpressiveTheme(
+            colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive(),
+            shapes = DualBoostShapes,
+            typography = DualBoostTypography,
+            content = content
+        )
+    }
 }

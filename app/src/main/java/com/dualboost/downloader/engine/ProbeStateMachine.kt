@@ -8,25 +8,25 @@ enum class ProbeStage(
     val isTerminal: Boolean = false
 ) {
     /** Stage 1a: Fast HTTP HEAD probe using active User-Agent. */
-    INITIAL_HEAD("Connecting and probing server capabilities..."),
+    INITIAL_HEAD("Connecting to download..."),
 
     /** Stage 1b: Fallback HTTP GET Range: bytes=0-0 probe. */
-    INITIAL_GET_RANGE("Testing byte-range support..."),
+    INITIAL_GET_RANGE("Checking if we can speed this up..."),
 
     /** Stage 2: Windows 11 Chrome Desktop spoofing probe to bypass mobile restrictions. */
-    DESKTOP_SPOOF("Adapting desktop mode for multi-channel support..."),
+    DESKTOP_SPOOF("Optimizing connection for faster speed..."),
 
     /** Stage 3: Serverless Personal Cloud Slicer proxy probe. */
-    CLOUD_SLICER("Connecting to Personal Cloud Slicer..."),
+    CLOUD_SLICER("Finding a faster route..."),
 
     /** Capability probe successfully resolved byte ranges and size. */
-    RESOLVED_DUAL_STREAM("Multi-channel byte ranges verified", isTerminal = true),
+    RESOLVED_DUAL_STREAM("Dual-speed boost ready", isTerminal = true),
 
     /** Remote server does not support byte ranges; single-stream fallback required. */
-    FALLBACK_SINGLE_STREAM("Server lacks byte-range support; using single-stream mode", isTerminal = true),
+    FALLBACK_SINGLE_STREAM("Downloading on a single connection", isTerminal = true),
 
     /** Probe aborted early due to pause or discard. */
-    ABORTED("Probe cancelled", isTerminal = true);
+    ABORTED("Connection stopped", isTerminal = true);
 
     fun canTransitionTo(next: ProbeStage): Boolean {
         if (this == next) return true

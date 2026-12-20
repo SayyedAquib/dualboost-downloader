@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dualboost.downloader.data.DownloadState
 import com.dualboost.downloader.security.ThreatSeverity
+import com.dualboost.downloader.security.ThreatType
 import com.dualboost.downloader.ui.theme.DualBoostIcons
 import com.dualboost.downloader.ui.theme.DualBoostRadii
 import com.dualboost.downloader.ui.theme.DualBoostSurfaces
@@ -27,6 +28,20 @@ fun SecurityThreatDialog(
 ) {
     val threat = threatState.threat
     val isCritical = threat.severity == ThreatSeverity.CRITICAL
+    val riskLabel = when (threat.severity) {
+        ThreatSeverity.CRITICAL, ThreatSeverity.HIGH -> "High risk"
+        ThreatSeverity.MEDIUM -> "Medium risk"
+        ThreatSeverity.LOW -> "Heads up"
+    }
+    val reasonLabel = when (threat.threatType) {
+        ThreatType.DOUBLE_EXTENSION -> "Disguised file"
+        ThreatType.MALICIOUS_MIME -> "Unsafe app file"
+        ThreatType.DISGUISED_EXECUTABLE -> "Hidden program"
+        ThreatType.MAGIC_BYTE_MISMATCH -> "File type mismatch"
+        ThreatType.KNOWN_MALICIOUS_DOMAIN -> "Unsafe website"
+        ThreatType.CLOUD_FLAGGED_MALWARE -> "Flagged link"
+        null -> "Potential risk"
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -39,7 +54,7 @@ fun SecurityThreatDialog(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         painter = painterResource(DualBoostIcons.Security),
-                        contentDescription = "Threat Detected",
+                        contentDescription = "Safety alert",
                         tint = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.size(28.dp)
                     )
@@ -49,7 +64,7 @@ fun SecurityThreatDialog(
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "Security Alert: Threat Blocked",
+                    text = "Potential risk blocked",
                     style = MaterialTheme.typography.titleLargeEmphasized,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurface
@@ -60,7 +75,7 @@ fun SecurityThreatDialog(
                     color = if (isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
                 ) {
                     Text(
-                        text = "${threat.severity.name} RISK • ${threat.threatType?.name ?: "THREAT"}",
+                        text = "$riskLabel • $reasonLabel",
                         style = MaterialTheme.typography.labelSmallEmphasized,
                         color = if (isCritical) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onTertiary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -88,7 +103,7 @@ fun SecurityThreatDialog(
                     Column(modifier = Modifier.padding(12.dp)) {
                         threat.originalTarget?.let { orig ->
                             Text(
-                                text = "Requested file:",
+                                text = "Expected file:",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -103,7 +118,7 @@ fun SecurityThreatDialog(
 
                         threat.disguisedTarget?.let { disguised ->
                             Text(
-                                text = "Actual payload / target:",
+                                text = "Actually looks like:",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -121,7 +136,7 @@ fun SecurityThreatDialog(
                 }
 
                 Text(
-                    text = "DualBoost blocked the connection and removed any unverified bytes from storage to protect your device.",
+                    text = "We stopped this download and removed the unfinished file to help keep your phone safe.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -139,7 +154,7 @@ fun SecurityThreatDialog(
             ) {
                 Icon(painter = painterResource(DualBoostIcons.Shield), contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Safe Discard (Recommended)", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text("Remove safely (Recommended)", style = MaterialTheme.typography.labelLargeEmphasized)
             }
         },
         dismissButton = {
@@ -156,7 +171,7 @@ fun SecurityThreatDialog(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    "Download Anyway (At your own risk)",
+                    "Download anyway",
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.labelMediumEmphasized
                 )

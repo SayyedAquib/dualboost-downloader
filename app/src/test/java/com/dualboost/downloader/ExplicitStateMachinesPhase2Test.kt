@@ -431,7 +431,7 @@ class ExplicitStateMachinesPhase2Test {
         assertTrue(autoVideo.isAutoVideoUrl)
         assertTrue(autoVideo.isEffectiveSequential)
         assertFalse(autoVideo.isManualOverride)
-        assertEquals("Video detected • Ready to watch while downloading", autoVideo.statusText)
+        assertEquals("Video found • Play while it downloads", autoVideo.statusText)
 
         val forcedOffVideo = SequentialStreamUiState.resolve(SequentialStreamMode.FORCE_OFF, "https://cdn.com/clip.mp4")
         assertFalse(forcedOffVideo.isEffectiveSequential)
@@ -463,7 +463,7 @@ class ExplicitStateMachinesPhase2Test {
 
         val probingAction = PrimaryActionUiState.resolve(DownloadState.Probing("Probing"), pausedUrl)
         assertFalse(probingAction.isEnabled)
-        assertEquals("Probing Server...", probingAction.label)
+        assertEquals("Connecting...", probingAction.label)
 
         // SocialIntakeState transitions
         val ready = SocialIntakeState.Ready("https://x.com/i/status/1", SocialPlatform.TWITTER)

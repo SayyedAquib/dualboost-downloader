@@ -66,7 +66,7 @@ class ThreatDetectionEngine {
                 isThreat = true,
                 threatType = ThreatType.KNOWN_MALICIOUS_DOMAIN,
                 severity = ThreatSeverity.HIGH,
-                description = "Domain '$host' is identified on security threat intelligence lists.",
+                description = "This website ('$host') is known for unsafe downloads.",
                 originalTarget = userReportedName,
                 disguisedTarget = url
             )
@@ -84,7 +84,7 @@ class ThreatDetectionEngine {
                     isThreat = true,
                     threatType = ThreatType.DOUBLE_EXTENSION,
                     severity = ThreatSeverity.CRITICAL,
-                    description = "File uses a deceptive double extension ending in '.$extension' disguised as media.",
+                    description = "This file looks like a video or document, but it's actually an installable '.$extension' file.",
                     originalTarget = userReportedName,
                     disguisedTarget = candidate
                 )
@@ -99,7 +99,7 @@ class ThreatDetectionEngine {
                     isThreat = true,
                     threatType = ThreatType.DISGUISED_EXECUTABLE,
                     severity = ThreatSeverity.CRITICAL,
-                    description = "The target file is an executable package ('.$fileExtension') which may execute malicious code.",
+                    description = "This file is an app or program ('.$fileExtension') that could harm your phone if opened.",
                     originalTarget = userReportedName,
                     disguisedTarget = candidate
                 )
@@ -117,7 +117,7 @@ class ThreatDetectionEngine {
                 isThreat = true,
                 threatType = ThreatType.MALICIOUS_MIME,
                 severity = ThreatSeverity.CRITICAL,
-                description = "Server returned application installer MIME type '$contentType' instead of safe media.",
+                description = "The website tried to send an app installer instead of the file you asked for.",
                 originalTarget = userReportedName,
                 disguisedTarget = candidates.firstOrNull() ?: userReportedName ?: url
             )
@@ -149,7 +149,7 @@ class ThreatDetectionEngine {
                     isThreat = true,
                     threatType = ThreatType.MAGIC_BYTE_MISMATCH,
                     severity = ThreatSeverity.CRITICAL,
-                    description = "File is disguised as '.${ext.ifBlank { "bin" }}' but contains Android APK / ZIP package headers (PK..).",
+                    description = "This file is labeled as a '.${ext.ifBlank { "bin" }}' file, but it actually contains an app installer or archive.",
                     originalTarget = ext,
                     disguisedTarget = "application/vnd.android.package-archive"
                 )
@@ -161,7 +161,7 @@ class ThreatDetectionEngine {
                     isThreat = true,
                     threatType = ThreatType.MAGIC_BYTE_MISMATCH,
                     severity = ThreatSeverity.CRITICAL,
-                    description = "File is disguised as '.${ext.ifBlank { "bin" }}' but contains Windows executable binary signatures (MZ..).",
+                    description = "This file is labeled as a '.${ext.ifBlank { "bin" }}' file, but it actually contains a Windows program.",
                     originalTarget = ext,
                     disguisedTarget = "application/x-msdownload"
                 )
@@ -175,7 +175,7 @@ class ThreatDetectionEngine {
                     isThreat = true,
                     threatType = ThreatType.MAGIC_BYTE_MISMATCH,
                     severity = ThreatSeverity.CRITICAL,
-                    description = "File is disguised as '.${ext.ifBlank { "bin" }}' but contains ELF native binary executable signatures.",
+                    description = "This file is labeled as a '.${ext.ifBlank { "bin" }}' file, but it actually contains a program file.",
                     originalTarget = ext,
                     disguisedTarget = "application/x-executable"
                 )
@@ -189,7 +189,7 @@ class ThreatDetectionEngine {
                     isThreat = true,
                     threatType = ThreatType.MAGIC_BYTE_MISMATCH,
                     severity = ThreatSeverity.CRITICAL,
-                    description = "File is disguised as '.${ext.ifBlank { "bin" }}' but contains Android DEX bytecode signatures.",
+                    description = "This file is labeled as a '.${ext.ifBlank { "bin" }}' file, but it actually contains app code.",
                     originalTarget = ext,
                     disguisedTarget = "application/x-dex"
                 )
@@ -201,7 +201,7 @@ class ThreatDetectionEngine {
                     isThreat = true,
                     threatType = ThreatType.MAGIC_BYTE_MISMATCH,
                     severity = ThreatSeverity.CRITICAL,
-                    description = "File is disguised as '.${ext.ifBlank { "bin" }}' but contains an executable script shebang (#!).",
+                    description = "This file is labeled as a '.${ext.ifBlank { "bin" }}' file, but it actually contains a runnable script.",
                     originalTarget = ext,
                     disguisedTarget = "application/x-sh"
                 )
