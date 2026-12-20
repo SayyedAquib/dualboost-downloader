@@ -2395,6 +2395,30 @@ The user reported that both the DualBoost UI (across dark and light modes) and t
 - **Verification**: `.\gradlew.bat testDebugUnitTest compileDebugAndroidTestKotlin lint assembleRelease --console=plain` succeeded (`464/464` JVM tests across `79` suites, `0` failures, `0` skipped, `compileDebugAndroidTestKotlin` clean, `lint` `0` errors / `68` advisory warnings, `app-release.apk` = `1,966,129` bytes). Interactive Light/Dark + icon mockup preview saved as artifact `dualboost_ui_preview.html`.
 - **Pending**: Reconnect Pixel 9 over USB to install the new APK, visually verify the launcher icon + Dark/Light screens, and run `connectedAndroidTest`.
 
+## ADR-064: Live Sparkline, Mobile Data Readout, Two-Pane Layout, Rich Notifications, Native Splash & Dark Tile Guard
+- **Date**: 2026-12-20
+- **Status**: Accepted
+
+### Context
+Following real Pixel 9 Light/Dark hardware screenshots of `ADR-063` and a user request to implement all recommended improvements via strict TDD across 6 confirmed public seams, we addressed:
+1. Bright pastel / mid-gray dynamic Monet dark `tertiaryContainer` glare beside dark `primaryContainer`.
+2. Slightly muted Light Mode TopBar `DualBoostBrandMark` chroma relative to the launcher icon.
+3. Missing live dual-channel speed graph, missing mobile data usage tracking, missing inline URL hints / friendly error diagnostics, generic notification icon & labels, blank startup frame, single-column landscape layout, `40dp` Paste touch area, deprecated API warnings, and Gradle configuration-cache speedups.
+
+### Decision
+1. **Seam 1 (`MainUiState.kt`, `MainActivity.kt`)**: Added `resolveHeroTileStyle` (triggering balanced dark fallback whenever dynamic dark `containerToken.luminance() > 0.18f`), `resolveBrandMarkColors` (blending Monet hues 62% toward signature blue/cyan/violet), `DualBoostLayoutRules` (`>= 600dp` two-pane split with zero-duplication `bannersAndTilesPane` / `composerPane` / `statusPane`), and a `48dp` touch target wrapping the `40dp` circular Paste button.
+2. **Seam 2 (`MainUiState.kt`, `DualBoostDesignComponents.kt`, `MainActivity.kt`)**: Added bounded FIFO `ThroughputHistoryBuffer(maxSamples = 30)` (clamping negative/non-finite speeds, `1.0` floor, reset on file change/idle/terminal) and `DualChannelSparkline` Canvas rendering inside `DownloadState.Downloading`.
+3. **Seam 3 (`DownloadModel.kt`, `DualDownloaderEngine.kt`, `MainActivity.kt`)**: Added `cellularDownloadedBytes: Long = 0L` to `DownloadState.Completed` (wired from dual-channel and single-stream fallback completion paths) and `formatMobileDataUsage(bytes)` (silent when `<= 0`).
+4. **Seam 4 (`MainUiState.kt`, `MainActivity.kt`)**: Added `UrlInputValidation.resolve(...)` rendered inline under the URL pill and `FriendlyErrorFormatter.format(...)` across `DownloadState.Failed` cards and failure notifications.
+5. **Seam 5 (`ic_stat_dualboost.xml`, `DownloadForegroundService.kt`)**: Added a crisp 24dp monochrome 3-capsule notification small icon, `buildNotificationActionLabels(isPaused, isPlayable)` (`Preview` / `Pause` / `Resume` / `Cancel`), and `formatRichNotificationContent(...)` (total + Wi-Fi + cell + ETA + mobile MB/GB). Kept `formatNotificationSpeedContent(...)` intact for backward compatibility.
+6. **Seam 6 (`values-v31/themes.xml`, `values-night-v31/themes.xml`, `MainActivity.kt`, `CrashVault.kt`, `DualNetworkManager.kt`, `gradle.properties`)**: Added native Android 12+ splash screens (0 extra dependencies), `DisposableEffect`-driven dynamic `enableEdgeToEdge` bar styles, API 36+ `thread.threadId()` guard in `CrashVault`, API-guarded `WifiManager.calculateSignalLevel(rssi)` / `transportInfo` / suppressed `allNetworks` in `DualNetworkManager`, and `org.gradle.configuration-cache=true` (`-Xmx3072m`).
+7. **Encoding Fix**: Fixed 12 double-encoded UTF-8 literals (`â€¢` → `•`, `â€“` → `–`, `â€”` → `—`) in `MainActivity.kt` caught on real Pixel 9 screenshots.
+
+### Consequences
+- **Verification**: `477/477` JVM tests passing across `84` suites (`0` failures, `0` skipped — 5 new TDD suites: `Seam1UiLayoutAndMarkTddTest`, `Seam2ThroughputHistoryTddTest`, `Seam3MobileDataUsageTddTest`, `Seam4UrlAndErrorCopyTddTest`, `Seam5NotificationPolishTddTest`), `13/13` live Compose UI tests passing on Pixel 9 (`14.499s`), `lint` passing (`0` errors, `68` advisory warnings), configuration cache working and reused, `app-release.apk` (`1,983,409` bytes) installed on Pixel 9 (`53201VDAQ00067`, cold start `464 ms`), and visually verified via fresh Dark Mode, Light Mode, and Landscape screenshots (zero mojibake, zero glare).
+- **Note**: Minor landscape polish opportunity: the bottom rounded edge of `New Download` sits slightly close to the gesture bar on Pixel 9 landscape (`verticalScroll` handles it cleanly). External action still pending: redeploy `cloud-slicer/worker.js` to Cloudflare Workers.
+
+
 
 
 

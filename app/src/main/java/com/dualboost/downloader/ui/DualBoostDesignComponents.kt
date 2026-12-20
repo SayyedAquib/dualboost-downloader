@@ -389,3 +389,85 @@ fun ChannelTelemetryPill(
         }
     }
 }
+
+/**
+ * Minimal dual-line throughput sparkline showing live Wi-Fi vs Cellular speeds over recent samples.
+ */
+@Composable
+fun DualChannelSparkline(
+    samples: List<SpeedSample>,
+    peakSpeedMBps: Double,
+    wifiColor: Color,
+    cellularColor: Color,
+    modifier: Modifier = Modifier,
+    height: Dp = 44.dp
+) {
+    val gridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.14f)
+    val safePeak = maxOf(1.0, if (peakSpeedMBps.isFinite()) peakSpeedMBps else 1.0)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(MaterialTheme.shapes.medium)
+            .background(DualBoostSurfaces.insetWell())
+    ) {
+        val w = size.width
+        val h = size.height
+        val padY = 6.dp.toPx()
+        val usableH = (h - padY * 2f).coerceAtLeast(1f)
+
+        // Quiet mid reference line
+        drawLine(
+            color = gridColor,
+            start = Offset(0f, h * 0.5f),
+            end = Offset(w, h * 0.5f),
+            strokeWidth = 1.dp.toPx()
+        )
+
+        if (samples.size < 2) return@Canvas
+        val stepX = w / (samples.size - 1).coerceAtLeast(1)
+
+        fun buildSeriesPath(selector: (SpeedSample) -> Double): Path {
+            val p = Path()
+            samples.forEachIndexed { idx, sample ->
+                val v = selector(sample).coerceIn(0.0, safePeak)
+                val x = idx * stepX
+                val y = padY + usableH * (1f - (v / safePeak).toFloat())
+                if (idx == 0) p.moveTo(x, y) else p.lineTo(x, y)
+            }
+            return p
+        }
+
+        val wifiPath = buildSeriesPath { it.wifiMBps }
+        val cellPath = buildSeriesPath { it.cellularMBps }
+
+        // Soft translucent fills under each curve
+        val wifiFill = Path().apply {
+            addPath(wifiPath)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(wifiFill, brush = Brush.verticalGradient(listOf(wifiColor.copy(alpha = 0.22f), Color.Transparent)))
+
+        val cellFill = Path().apply {
+            addPath(cellPath)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(cellFill, brush = Brush.verticalGradient(listOf(cellularColor.copy(alpha = 0.22f), Color.Transparent)))
+
+        drawPath(
+            path = wifiPath,
+            color = wifiColor,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+        )
+        drawPath(
+            path = cellPath,
+            color = cellularColor,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+        )
+    }
+}

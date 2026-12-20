@@ -2010,7 +2010,8 @@ class DualDownloaderEngine(
             contentUriString = contentUri?.toString(),
             sha256Checksum = sha256,
             averageSpeedMBps = avgSpeed,
-            isDualChannel = isDual
+            isDualChannel = isDual,
+            cellularDownloadedBytes = cellularDownloadedBytes.get().coerceAtLeast(0L)
         )
         if (sessionGeneration.get() == generation) {
             setDownloadState(completedState)
@@ -2220,6 +2221,7 @@ class DualDownloaderEngine(
                 val elapsedSeconds = max(1L, (System.currentTimeMillis() - startTime) / 1000L)
                 val avgSpeed = if (elapsedSeconds > 0 && resolvedTotalBytes > 0) (resolvedTotalBytes.toDouble() / (1024.0 * 1024.0)) / elapsedSeconds else 0.0
 
+                val isWifiFinal = networkManager.isWifiAvailable.value
                 val completedState = DownloadState.Completed(
                     fileName = outputFile.name,
                     filePath = outputFile.absolutePath,
@@ -2228,7 +2230,8 @@ class DualDownloaderEngine(
                     contentUriString = contentUri?.toString(),
                     sha256Checksum = sha256,
                     averageSpeedMBps = avgSpeed,
-                    isDualChannel = false
+                    isDualChannel = false,
+                    cellularDownloadedBytes = if (isWifiFinal) 0L else totalRead.coerceAtLeast(0L)
                 )
                 if (sessionGeneration.get() == generation) {
                     setDownloadState(completedState)

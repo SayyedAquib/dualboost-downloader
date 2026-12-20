@@ -174,7 +174,8 @@ sealed class DownloadState {
         val contentUriString: String? = null,
         val sha256Checksum: String? = null,
         val averageSpeedMBps: Double = 0.0,
-        val isDualChannel: Boolean = true
+        val isDualChannel: Boolean = true,
+        val cellularDownloadedBytes: Long = 0L
     ) : DownloadState()
     data class AutoRecovering(val message: String, val retryAttempt: Int) : DownloadState()
     data class Failed(val error: String, val url: String = "") : DownloadState()
@@ -270,6 +271,20 @@ fun formatEta(seconds: Long): String {
             val minutes = (seconds % 3600) / 60
             "${hours}h ${minutes}m"
         }
+    }
+}
+
+/**
+ * Formats mobile (cellular) bytes used during a transfer for plain-English user awareness.
+ * Returns null when no cellular data was consumed.
+ */
+fun formatMobileDataUsage(bytes: Long): String? {
+    if (bytes <= 0L) return null
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) {
+        String.format(java.util.Locale.US, "Used %.2f GB of mobile data", mb / 1024.0)
+    } else {
+        String.format(java.util.Locale.US, "Used %.1f MB of mobile data", mb)
     }
 }
 

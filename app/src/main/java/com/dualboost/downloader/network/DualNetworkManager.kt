@@ -507,8 +507,25 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
         } else {
             try {
                 val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                val rssi = wifiManager?.connectionInfo?.rssi ?: -60
-                WifiManager.calculateSignalLevel(rssi, 5)
+                val wifiInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    capabilities.transportInfo as? android.net.wifi.WifiInfo
+                } else {
+                    null
+                } ?: if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                    @Suppress("DEPRECATION")
+                    wifiManager?.connectionInfo
+                } else {
+                    null
+                }
+                val rssi = wifiInfo?.rssi ?: -60
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wifiManager != null) {
+                    val maxLevel = wifiManager.maxSignalLevel.coerceAtLeast(1)
+                    val raw = wifiManager.calculateSignalLevel(rssi)
+                    ((raw * 4) / maxLevel).coerceIn(1, 4)
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.calculateSignalLevel(rssi, 5)
+                }
             } catch (_: Exception) {
                 4
             }
@@ -519,10 +536,15 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
             capabilities.transportInfo as? android.net.wifi.WifiInfo
         } else {
             null
-        } ?: try {
-            val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            wifiManager?.connectionInfo
-        } catch (_: Exception) {
+        } ?: if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            try {
+                val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                @Suppress("DEPRECATION")
+                wifiManager?.connectionInfo
+            } catch (_: Exception) {
+                null
+            }
+        } else {
             null
         }
 
@@ -640,8 +662,10 @@ class DualNetworkManager(private val context: Context) : NetworkProvider {
             Log.w(TAG, "registerNetworkCallback for Cellular failed", e)
         }
 
-        // Immediately inspect currently active networks to populate initial state
+        // Immediately inspect currently active networks to populate initial state.
+        // Note: allNetworks has no synchronous replacement on Android 12+ for inspecting non-default radios.
         try {
+            @Suppress("DEPRECATION")
             val allNetworks = cm.allNetworks
             for (network in allNetworks) {
                 val caps = cm.getNetworkCapabilities(network) ?: continue

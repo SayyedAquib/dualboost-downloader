@@ -314,12 +314,14 @@ class DownloadForegroundService : Service() {
                             val wifiLabel = networkManager.wifiDetails.value.shortLabel
                             updateNotification(
                                 title = notificationTitle,
-                                content = formatNotificationSpeedContent(
+                                content = formatRichNotificationContent(
                                     wifiSpeedMBps = state.wifiSpeedMBps,
                                     cellularSpeedMBps = state.cellularSpeedMBps,
                                     totalSpeedMBps = state.totalSpeedMBps,
                                     cellularGeneration = cellGen,
-                                    wifiLabel = wifiLabel
+                                    wifiLabel = wifiLabel,
+                                    etaSeconds = state.estimatedSecondsRemaining,
+                                    cellularUsedBytes = state.cellularDownloadedBytes
                                 ),
                                 progress = (state.progressPercentage * 100).toInt(),
                                 indeterminate = false,
@@ -384,7 +386,7 @@ class DownloadForegroundService : Service() {
                         notificationThrottler.shouldDispatch(now, isTerminalOrLifecycle = true)
                         updateNotification(
                             title = "Download Failed",
-                            content = state.error,
+                            content = com.dualboost.downloader.ui.FriendlyErrorFormatter.format(state.error),
                             progress = 0,
                             indeterminate = false,
                             isPaused = false,
@@ -498,7 +500,7 @@ class DownloadForegroundService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(content)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(com.dualboost.downloader.R.drawable.ic_stat_dualboost)
             .setOngoing(!isPaused && canControl)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -513,8 +515,10 @@ class DownloadForegroundService : Service() {
             )
 
         if (canControl) {
-            if (previewIntent != null) {
-                builder.addAction(android.R.drawable.ic_media_play, "Watch", previewIntent)
+            val labels = buildNotificationActionLabels(isPaused = isPaused, isPlayable = previewIntent != null)
+            var labelIndex = 0
+            if (previewIntent != null && !isPaused) {
+                builder.addAction(android.R.drawable.ic_media_play, labels[labelIndex++], previewIntent)
             }
 
             if (isPaused) {
@@ -530,7 +534,7 @@ class DownloadForegroundService : Service() {
                         this, 1, resumeIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                     )
                 }
-                builder.addAction(android.R.drawable.ic_media_play, "Resume", resumePending)
+                builder.addAction(android.R.drawable.ic_media_play, labels[labelIndex++], resumePending)
             } else {
                 val pauseIntent = Intent(this, DownloadForegroundService::class.java).apply {
                     action = ACTION_PAUSE_DOWNLOAD
@@ -538,7 +542,7 @@ class DownloadForegroundService : Service() {
                 val pausePending = PendingIntent.getService(
                     this, 2, pauseIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
-                builder.addAction(android.R.drawable.ic_media_pause, "Pause", pausePending)
+                builder.addAction(android.R.drawable.ic_media_pause, labels[labelIndex++], pausePending)
             }
 
             val cancelIntent = Intent(this, DownloadForegroundService::class.java).apply {
@@ -553,7 +557,7 @@ class DownloadForegroundService : Service() {
                     this, 3, cancelIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
             }
-            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Discard", cancelPending)
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, labels[labelIndex], cancelPending)
         }
 
         return builder.build()
@@ -626,6 +630,42 @@ class DownloadForegroundService : Service() {
         ): String {
             val cellLabel = cellularGeneration.shortLabel
             return "$wifiLabel: ${com.dualboost.downloader.data.formatSpeed(wifiSpeedMBps)} | $cellLabel: ${com.dualboost.downloader.data.formatSpeed(cellularSpeedMBps)} (Total: ${com.dualboost.downloader.data.formatSpeed(totalSpeedMBps)})"
+        }
+
+        fun buildNotificationActionLabels(isPaused: Boolean, isPlayable: Boolean): List<String> = buildList {
+            if (isPlayable && !isPaused) add("Preview")
+            add(if (isPaused) "Resume" else "Pause")
+            add("Cancel")
+        }
+
+        fun formatRichNotificationContent(
+            wifiSpeedMBps: Double,
+            cellularSpeedMBps: Double,
+            totalSpeedMBps: Double,
+            cellularGeneration: com.dualboost.downloader.network.CellularGeneration,
+            wifiLabel: String = "Wi-Fi",
+            etaSeconds: Long? = null,
+            cellularUsedBytes: Long = 0L
+        ): String {
+            val cellLabel = cellularGeneration.shortLabel
+            val parts = mutableListOf(
+                "${com.dualboost.downloader.data.formatSpeed(totalSpeedMBps)}",
+                "$wifiLabel ${com.dualboost.downloader.data.formatSpeed(wifiSpeedMBps)}",
+                "$cellLabel ${com.dualboost.downloader.data.formatSpeed(cellularSpeedMBps)}"
+            )
+            if (etaSeconds != null && etaSeconds > 0L) {
+                parts.add("${com.dualboost.downloader.data.formatEta(etaSeconds)} left")
+            }
+            if (cellularUsedBytes > 0L) {
+                val mb = cellularUsedBytes / (1024.0 * 1024.0)
+                val formatted = if (mb >= 1024.0) {
+                    String.format(Locale.US, "%.2f GB mobile", mb / 1024.0)
+                } else {
+                    String.format(Locale.US, "%.1f MB mobile", mb)
+                }
+                parts.add(formatted)
+            }
+            return parts.joinToString(" • ")
         }
     }
 }

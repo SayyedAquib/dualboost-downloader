@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -50,6 +51,7 @@ import androidx.core.content.FileProvider
 import com.dualboost.downloader.data.DownloadChannelMode
 import com.dualboost.downloader.data.DownloadState
 import com.dualboost.downloader.data.StreamReadiness
+import com.dualboost.downloader.data.formatMobileDataUsage
 import com.dualboost.downloader.social.SocialIntakeState
 import com.dualboost.downloader.ui.theme.DualBoostIcons
 import com.dualboost.downloader.ui.theme.DualBoostSurfaces
@@ -99,7 +101,21 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
-            DualBoostTheme {
+            val isDark = isSystemInDarkTheme()
+            DisposableEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    ) { isDark },
+                    navigationBarStyle = SystemBarStyle.auto(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    ) { isDark }
+                )
+                onDispose {}
+            }
+            DualBoostTheme(darkTheme = isDark) {
                 val snackbarHostState = remember { SnackbarHostState() }
                 val coroutineScope = rememberCoroutineScope()
                 val showSnackbar: (String) -> Unit = { message ->
@@ -333,34 +349,69 @@ fun MainScreen(
         }
     }
 
-    // Haptic feedback on completion
+    // Live dual-channel speed graph buffer (reset on file change or non-downloading state)
+    val speedHistoryBuffer = remember { ThroughputHistoryBuffer(maxSamples = 30) }
+    var speedHistoryFileKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(downloadState) {
-        if (downloadState is DownloadState.Completed) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        when (val s = downloadState) {
+            is DownloadState.Downloading -> {
+                if (speedHistoryFileKey != s.fileName) {
+                    speedHistoryBuffer.reset()
+                    speedHistoryFileKey = s.fileName
+                }
+                speedHistoryBuffer.record(s.wifiSpeedMBps, s.cellularSpeedMBps)
+            }
+            is DownloadState.Completed -> {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                speedHistoryBuffer.reset()
+                speedHistoryFileKey = null
+            }
+            is DownloadState.Idle, is DownloadState.Failed, is DownloadState.ThreatDetected -> {
+                speedHistoryBuffer.reset()
+                speedHistoryFileKey = null
+            }
+            else -> Unit
         }
     }
 
     val isDark = isSystemInDarkTheme()
     val currentPalette by viewModel.streamPalette.collectAsState()
     val materialPrimary = MaterialTheme.colorScheme.primary
-    val materialSecondary = MaterialTheme.colorScheme.secondary
     val materialTertiary = MaterialTheme.colorScheme.tertiary
     val isDynamicPalette = currentPalette == com.dualboost.downloader.data.StreamPalette.DYNAMIC_MATERIAL_YOU
     val wifiColor = currentPalette.resolveWifiColor(isDark, materialPrimary)
     val cellularColor = currentPalette.resolveCellularColor(isDark, materialTertiary)
-    val brandShaftColor = if (isDynamicPalette) {
-        lerp(materialPrimary, materialSecondary, 0.35f)
-    } else {
-        lerp(wifiColor, Color.White, if (isDark) 0.25f else 0.12f)
-    }
-    val brandOverlapColor = if (isDynamicPalette) {
-        lerp(lerp(materialPrimary, materialTertiary, 0.5f), if (isDark) Color.Black else Color(0xFF1A1C4E), if (isDark) 0.32f else 0.38f)
-    } else {
-        lerp(lerp(wifiColor, cellularColor, 0.5f), Color.Black, 0.34f)
-    }
+    val brandColors = resolveBrandMarkColors(
+        isDark = isDark,
+        isDynamicPalette = isDynamicPalette,
+        wifiColor = wifiColor,
+        cellularColor = cellularColor
+    )
     val canvasColor = DualBoostSurfaces.canvas()
     val cardColor = DualBoostSurfaces.card()
     val insetWellColor = DualBoostSurfaces.insetWell()
+    val wifiStyle = resolveHeroTileStyle(
+        isDark = isDark,
+        isDynamicPalette = isDynamicPalette,
+        containerToken = MaterialTheme.colorScheme.primaryContainer,
+        accentToken = wifiColor,
+        onAccentToken = MaterialTheme.colorScheme.onPrimary,
+        onContainerToken = MaterialTheme.colorScheme.onPrimaryContainer,
+        cardColor = cardColor,
+        onSurfaceColor = MaterialTheme.colorScheme.onSurface,
+        fallbackIconFg = if (isDark) Color(0xFF0A1014) else Color.White
+    )
+    val cellStyle = resolveHeroTileStyle(
+        isDark = isDark,
+        isDynamicPalette = isDynamicPalette,
+        containerToken = MaterialTheme.colorScheme.tertiaryContainer,
+        accentToken = cellularColor,
+        onAccentToken = MaterialTheme.colorScheme.onTertiary,
+        onContainerToken = MaterialTheme.colorScheme.onTertiaryContainer,
+        cardColor = cardColor,
+        onSurfaceColor = MaterialTheme.colorScheme.onSurface,
+        fallbackIconFg = if (isDark) Color(0xFF0F0A1A) else Color.White
+    )
 
     val topAppBarScrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -377,10 +428,10 @@ fun MainScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         DualBoostBrandMark(
-                            wifiColor = wifiColor,
-                            cellularColor = cellularColor,
-                            accentShaftColor = brandShaftColor,
-                            overlapLensColor = brandOverlapColor,
+                            wifiColor = brandColors.wifiColor,
+                            cellularColor = brandColors.cellularColor,
+                            accentShaftColor = brandColors.shaftColor,
+                            overlapLensColor = brandColors.overlapLensColor,
                             modifier = Modifier.size(34.dp)
                         )
                         Text(
@@ -398,13 +449,888 @@ fun MainScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 6.dp)
         ) {
+            val isTwoPane = DualBoostLayoutRules.useTwoPaneLayout(maxWidth.value.toInt())
+            val statusPane: @Composable () -> Unit = {
+                AnimatedContent(
+                    targetState = downloadState,
+                    contentKey = { it::class },
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(150, delayMillis = 50)) togetherWith fadeOut(animationSpec = tween(100))
+                    },
+                    label = "DownloadStateAnimation"
+                ) { state ->
+                    when (state) {
+                        is DownloadState.Idle -> {
+                            Text(
+                                text = "Wi-Fi + mobile data acceleration for HTTPS",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        is DownloadState.Probing -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = cardColor,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(20.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        LoadingIndicator(
+                                            modifier = Modifier.size(30.dp),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(modifier = Modifier.width(14.dp))
+                                        Text(
+                                            text = state.message,
+                                            style = MaterialTheme.typography.titleMediumEmphasized,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    LinearWavyProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        trackColor = DualBoostSurfaces.pill()
+                                    )
+                                }
+                            }
+                        }
+
+                        is DownloadState.Downloading -> {
+                            val clampedProgress = state.progressPercentage.coerceIn(0f, 1f)
+                            val animatedProgress by animateFloatAsState(
+                                targetValue = clampedProgress,
+                                animationSpec = tween(150),
+                                label = "ProgressAnimation"
+                            )
+                            val sparkSamples = speedHistoryBuffer.samples()
+                            val sparkPeak = speedHistoryBuffer.peakSpeedMBps()
+
+                            Surface(
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = cardColor,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(20.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                            Text(
+                                                text = cleanDisplayName(state.fileName),
+                                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val remainingBytes = kotlin.math.max(0L, state.totalBytes - state.downloadedBytes)
+                                            val etaSubText = state.estimatedSecondsRemaining?.let {
+                                                "${com.dualboost.downloader.data.formatEta(it)} left • ${formatBytes(remainingBytes)} remaining"
+                                            } ?: if (remainingBytes > 0 && state.totalBytes > 0) "${formatBytes(remainingBytes)} remaining" else if (state.totalBytes <= 0) "Unknown file size" else "Finishing..."
+
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = etaSubText,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        ) {
+                                            Text(
+                                                text = "${(clampedProgress * 100).toInt()}%",
+                                                style = MaterialTheme.typography.labelLargeEmphasized.copy(fontFeatureSettings = "tnum"),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+
+                                    val streamReadiness = state.streamReadiness
+                                    val channelMode = state.channelMode
+                                    val hasBadges = state.isCloudSlicerActive ||
+                                        state.isDesktopSpoofed ||
+                                        streamReadiness != StreamReadiness.DISABLED ||
+                                        state.timeoutBadge.isNotBlank() ||
+                                        !channelMode.isDualChannel
+
+                                    if (hasBadges) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (state.isCloudSlicerActive) {
+                                                StatusPillBadge(
+                                                    label = "Cloud Slicer Active",
+                                                    iconRes = DualBoostIcons.Bolt,
+                                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                                )
+                                            } else if (state.isDesktopSpoofed) {
+                                                StatusPillBadge(
+                                                    label = "Desktop Mode Active",
+                                                    iconRes = DualBoostIcons.Bolt,
+                                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+
+                                            if (streamReadiness != StreamReadiness.DISABLED) {
+                                                val isReady = streamReadiness == StreamReadiness.READY
+                                                val bufferTargetBytes = if (state.supportsRanges) {
+                                                    minOf(24 * 1024 * 1024L, state.totalBytes.coerceAtLeast(1L))
+                                                } else {
+                                                    minOf(24 * 1024 * 1024L, maxOf(1024 * 1024L, (state.totalBytes.coerceAtLeast(0L) * 0.02).toLong()))
+                                                }
+                                                StatusPillBadge(
+                                                    label = if (isReady) "Stream Ready • ${formatBytes(state.contiguousPlayableBytes)} buffered"
+                                                    else "Buffering Stream • ${formatBytes(state.contiguousPlayableBytes)} / ${formatBytes(bufferTargetBytes)}",
+                                                    iconRes = if (isReady) DualBoostIcons.PlayCircleFilled else DualBoostIcons.PlayArrow,
+                                                    containerColor = if (isReady) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                                    contentColor = if (isReady) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
+
+                                            if (state.timeoutBadge.isNotBlank()) {
+                                                StatusPillBadge(
+                                                    label = state.timeoutBadge,
+                                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
+
+                                            if (!channelMode.isDualChannel) {
+                                                val singleStreamText = if (channelMode == DownloadChannelMode.SINGLE_STREAM_CELLULAR) {
+                                                    "Single-Stream • ${cellularGeneration.detailLabel}"
+                                                } else {
+                                                    channelMode.displayLabel
+                                                }
+                                                StatusPillBadge(
+                                                    label = singleStreamText,
+                                                    iconRes = DualBoostIcons.Info,
+                                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f),
+                                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(16.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Bottom
+                                    ) {
+                                        HeroSpeedReadout(speedMBps = state.totalSpeedMBps)
+                                        Text(
+                                            text = "${formatBytes(state.downloadedBytes)} of ${formatBytes(state.totalBytes)}",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(bottom = 5.dp)
+                                        )
+                                    }
+
+                                    if (sparkSamples.size >= 2) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        DualChannelSparkline(
+                                            samples = sparkSamples,
+                                            peakSpeedMBps = sparkPeak,
+                                            wifiColor = brandColors.wifiColor,
+                                            cellularColor = brandColors.cellularColor
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+
+                                    val sessionBytes = (state.wifiDownloadedBytes + state.cellularDownloadedBytes).coerceAtLeast(1L).toFloat()
+                                    val wifiRatio = (state.wifiDownloadedBytes / sessionBytes).coerceIn(0f, 1f)
+                                    val cellularRatio = (state.cellularDownloadedBytes / sessionBytes).coerceIn(0f, 1f)
+
+                                    DualChannelProgressTrack(
+                                        progress = animatedProgress,
+                                        wifiRatio = wifiRatio,
+                                        cellularRatio = cellularRatio,
+                                        wifiColor = wifiColor,
+                                        cellularColor = cellularColor,
+                                        trackColor = DualBoostSurfaces.pill(),
+                                        height = 16.dp
+                                    )
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+
+                                    val activeChannelMode = state.channelMode
+                                    val isWifiInactiveInSingleStream = activeChannelMode == DownloadChannelMode.SINGLE_STREAM_CELLULAR
+                                    val isCellularInactiveInSingleStream = activeChannelMode == DownloadChannelMode.SINGLE_STREAM_WIFI
+                                    val cellTypeLabel = cellularGeneration.fullDisplayName
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        ChannelTelemetryPill(
+                                            label = if (isWifiInactiveInSingleStream) "${wifiDetails.shortLabel} (Inactive)" else "${wifiDetails.shortLabel} • ${com.dualboost.downloader.data.formatSpeed(state.wifiSpeedMBps)}",
+                                            iconRes = DualBoostIcons.Wifi,
+                                            dotColor = wifiColor,
+                                            isActive = !isWifiInactiveInSingleStream,
+                                            activeContainerColor = if (isDynamicPalette && !wifiStyle.isMutedFallback) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f) else lerp(insetWellColor, wifiColor, 0.18f),
+                                            activeContentColor = if (isDynamicPalette && !wifiStyle.isMutedFallback) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        ChannelTelemetryPill(
+                                            label = if (isCellularInactiveInSingleStream) "$cellTypeLabel (Inactive)" else "$cellTypeLabel • ${com.dualboost.downloader.data.formatSpeed(state.cellularSpeedMBps)}",
+                                            iconRes = DualBoostIcons.SignalCellularAlt,
+                                            dotColor = cellularColor,
+                                            isActive = !isCellularInactiveInSingleStream,
+                                            activeContainerColor = if (isDynamicPalette && !cellStyle.isMutedFallback) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f) else lerp(insetWellColor, cellularColor, 0.18f),
+                                            activeContentColor = if (isDynamicPalette && !cellStyle.isMutedFallback) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+
+                                    val mobileDataLabel = formatMobileDataUsage(state.cellularDownloadedBytes)
+                                    if (mobileDataLabel != null) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = mobileDataLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(16.dp))
+
+                                    val previewInteraction = remember { MutableInteractionSource() }
+                                    val pauseInteraction = remember { MutableInteractionSource() }
+                                    val cancelInteraction = remember { MutableInteractionSource() }
+                                    ButtonGroup(
+                                        overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (state.isPlayable) {
+                                            customItem(
+                                                buttonGroupContent = {
+                                                    Button(
+                                                        onClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            onOpenFile(state.filePath, state.contentUriString)
+                                                        },
+                                                        shapes = ButtonDefaults.shapes(),
+                                                        interactionSource = previewInteraction,
+                                                        modifier = Modifier
+                                                            .weight(1.25f)
+                                                            .animateWidth(previewInteraction, compressionLimit = 8.dp)
+                                                            .height(48.dp),
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = MaterialTheme.colorScheme.primary,
+                                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                                        ),
+                                                        contentPadding = PaddingValues(horizontal = 8.dp)
+                                                    ) {
+                                                        Icon(
+                                                            painter = painterResource(DualBoostIcons.PlayArrow),
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text(
+                                                            text = "Preview",
+                                                            style = MaterialTheme.typography.labelLargeEmphasized,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                },
+                                                menuContent = { menuState ->
+                                                    DropdownMenuItem(
+                                                        text = { Text("Preview") },
+                                                        leadingIcon = { Icon(painter = painterResource(DualBoostIcons.PlayArrow), contentDescription = null) },
+                                                        onClick = {
+                                                            menuState.dismiss()
+                                                            onOpenFile(state.filePath, state.contentUriString)
+                                                        }
+                                                    )
+                                                }
+                                            )
+                                        }
+
+                                        customItem(
+                                            buttonGroupContent = {
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        viewModel.pauseDownload()
+                                                    },
+                                                    shapes = ButtonDefaults.shapes(),
+                                                    interactionSource = pauseInteraction,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .animateWidth(pauseInteraction, compressionLimit = 8.dp)
+                                                        .height(48.dp),
+                                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                                ) {
+                                                    Icon(painter = painterResource(DualBoostIcons.Pause), contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Pause", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, softWrap = false)
+                                                }
+                                            },
+                                            menuContent = { menuState ->
+                                                DropdownMenuItem(
+                                                    text = { Text("Pause") },
+                                                    leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Pause), contentDescription = null) },
+                                                    onClick = {
+                                                        menuState.dismiss()
+                                                        viewModel.pauseDownload()
+                                                    }
+                                                )
+                                            }
+                                        )
+
+                                        customItem(
+                                            buttonGroupContent = {
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        viewModel.openCancelOrDiscardDialog(fileName = state.fileName, isPaused = false)
+                                                    },
+                                                    shapes = ButtonDefaults.shapes(),
+                                                    interactionSource = cancelInteraction,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .animateWidth(cancelInteraction, compressionLimit = 8.dp)
+                                                        .height(48.dp),
+                                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                                ) {
+                                                    Icon(painter = painterResource(DualBoostIcons.Close), contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Cancel", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, softWrap = false)
+                                                }
+                                            },
+                                            menuContent = { menuState ->
+                                                DropdownMenuItem(
+                                                    text = { Text("Cancel") },
+                                                    leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Close), contentDescription = null) },
+                                                    onClick = {
+                                                        menuState.dismiss()
+                                                        viewModel.openCancelOrDiscardDialog(fileName = state.fileName, isPaused = false)
+                                                    }
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        is DownloadState.AutoRecovering -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(20.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        LoadingIndicator(
+                                            modifier = Modifier.size(30.dp),
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            text = "Auto-Recovering Network",
+                                            style = MaterialTheme.typography.titleMediumEmphasized,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "${state.message} (Retry attempt #${state.retryAttempt})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
+                                    )
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    LinearWavyProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        trackColor = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.22f)
+                                    )
+                                }
+                            }
+                        }
+
+                        is DownloadState.Completed -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(20.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(
+                                            shape = MaterialShapes.Cookie9Sided.toShape(),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    painter = painterResource(DualBoostIcons.Check),
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(14.dp))
+                                        Column {
+                                            Text(
+                                                text = "Download Complete!",
+                                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            val avgSpeedText = if (state.averageSpeedMBps > 0.0) " at ${com.dualboost.downloader.data.formatSpeed(state.averageSpeedMBps)} avg" else ""
+                                            val dualChannelText = if (state.isDualChannel) " • ${wifiDetails.shortLabel} + ${cellularGeneration.shortLabel}" else ""
+                                            Text(
+                                                text = "${formatBytes(state.totalBytes)} in ${formatDuration(state.durationSeconds)}$avgSpeedText$dualChannelText",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                            )
+                                            val mobileUsageCompleted = formatMobileDataUsage(state.cellularDownloadedBytes)
+                                            if (mobileUsageCompleted != null) {
+                                                Text(
+                                                    text = mobileUsageCompleted,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Surface(
+                                        shape = MaterialTheme.shapes.large,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.07f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                            Text(
+                                                text = cleanDisplayName(state.fileName),
+                                                style = MaterialTheme.typography.titleSmallEmphasized,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    painter = painterResource(DualBoostIcons.Folder),
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                val savedLabel = remember(state.filePath, state.contentUriString) {
+                                                    val parent = File(state.filePath).parentFile?.name
+                                                    when {
+                                                        !state.contentUriString.isNullOrBlank() -> "Saved to Downloads"
+                                                        !parent.isNullOrBlank() && parent.equals("Download", ignoreCase = true) -> "Saved to Downloads"
+                                                        !parent.isNullOrBlank() -> "Saved to $parent"
+                                                        else -> "Saved to device storage"
+                                                    }
+                                                }
+                                                Text(
+                                                    text = savedLabel,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(16.dp))
+
+                                    DownloadCompletedActions(
+                                        filePath = state.filePath,
+                                        contentUriString = state.contentUriString,
+                                        onOpenFile = onOpenFile,
+                                        onOpenFileLocation = onOpenFileLocation,
+                                        onShareFile = onShareFile
+                                    )
+                                }
+                            }
+                        }
+
+                        is DownloadState.ThreatDetected -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        painter = painterResource(DualBoostIcons.Security),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = "Download blocked — review security alert to discard or override.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        is DownloadState.Failed -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(20.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    painter = painterResource(DualBoostIcons.Error),
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            text = "Download Interrupted",
+                                            style = MaterialTheme.typography.titleMediumEmphasized,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        text = FriendlyErrorFormatter.format(state.error),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    val retryInteraction = remember { MutableInteractionSource() }
+                                    val dismissInteraction = remember { MutableInteractionSource() }
+                                    ButtonGroup(
+                                        overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        customItem(
+                                            buttonGroupContent = {
+                                                Button(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        viewModel.retryDownload()
+                                                    },
+                                                    shapes = ButtonDefaults.shapes(),
+                                                    interactionSource = retryInteraction,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .animateWidth(retryInteraction, compressionLimit = 8.dp),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MaterialTheme.colorScheme.error,
+                                                        contentColor = MaterialTheme.colorScheme.onError
+                                                    )
+                                                ) {
+                                                    Icon(painter = painterResource(DualBoostIcons.Refresh), contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text("Retry", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
+                                                }
+                                            },
+                                            menuContent = { menuState ->
+                                                DropdownMenuItem(
+                                                    text = { Text("Retry") },
+                                                    leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Refresh), contentDescription = null) },
+                                                    onClick = {
+                                                        menuState.dismiss()
+                                                        viewModel.retryDownload()
+                                                    }
+                                                )
+                                            }
+                                        )
+
+                                        customItem(
+                                            buttonGroupContent = {
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        viewModel.resetToIdle()
+                                                    },
+                                                    shapes = ButtonDefaults.shapes(),
+                                                    interactionSource = dismissInteraction,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .animateWidth(dismissInteraction, compressionLimit = 8.dp),
+                                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                                        containerColor = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.12f),
+                                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                                    )
+                                                ) {
+                                                    Icon(painter = painterResource(DualBoostIcons.Close), contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text("Dismiss", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
+                                                }
+                                            },
+                                            menuContent = { menuState ->
+                                                DropdownMenuItem(
+                                                    text = { Text("Dismiss") },
+                                                    leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Close), contentDescription = null) },
+                                                    onClick = {
+                                                        menuState.dismiss()
+                                                        viewModel.resetToIdle()
+                                                    }
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        is DownloadState.Paused -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = cardColor,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(20.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f).padding(end = 10.dp)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                                modifier = Modifier.size(42.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        painter = painterResource(DualBoostIcons.Pause),
+                                                        contentDescription = "Paused",
+                                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column {
+                                                Text(
+                                                    text = "Download Paused",
+                                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                if (state.fileName.isNotBlank()) {
+                                                    Text(
+                                                        text = cleanDisplayName(state.fileName),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        ) {
+                                            Text(
+                                                text = "${(state.progressPercentage.coerceIn(0f, 1f) * 100).toInt()}%",
+                                                style = MaterialTheme.typography.labelLargeEmphasized.copy(fontFeatureSettings = "tnum"),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+
+                                    if (state.isCloudSlicerActive || state.isDesktopSpoofed || state.timeoutBadge.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (state.isCloudSlicerActive) {
+                                                StatusPillBadge(
+                                                    label = "Cloud Slicer",
+                                                    iconRes = DualBoostIcons.Bolt,
+                                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                                )
+                                            } else if (state.isDesktopSpoofed) {
+                                                StatusPillBadge(
+                                                    label = "Desktop Mode",
+                                                    iconRes = DualBoostIcons.Bolt,
+                                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                            if (state.timeoutBadge.isNotBlank()) {
+                                                StatusPillBadge(
+                                                    label = state.timeoutBadge,
+                                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(14.dp))
+
+                                    LinearWavyProgressIndicator(
+                                        progress = { state.progressPercentage.coerceIn(0f, 1f) },
+                                        amplitude = { 0f },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        trackColor = DualBoostSurfaces.pill()
+                                    )
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (state.totalBytes > 0) "${formatBytes(state.downloadedBytes)} of ${formatBytes(state.totalBytes)}" else "Chunks saved on disk",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "Saved on disk",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(18.dp))
+
+                                    val resumeInteraction = remember { MutableInteractionSource() }
+                                    val discardInteraction = remember { MutableInteractionSource() }
+                                    ButtonGroup(
+                                        overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        customItem(
+                                            buttonGroupContent = {
+                                                Button(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        viewModel.startDownload(if (state.url.isNotBlank()) state.url else viewModel.urlInput.value)
+                                                    },
+                                                    shapes = ButtonDefaults.shapes(),
+                                                    interactionSource = resumeInteraction,
+                                                    modifier = Modifier
+                                                        .weight(1.15f)
+                                                        .animateWidth(resumeInteraction, compressionLimit = 8.dp)
+                                                        .height(48.dp)
+                                                ) {
+                                                    Icon(painter = painterResource(DualBoostIcons.PlayArrow), contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text("Resume", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
+                                                }
+                                            },
+                                            menuContent = { menuState ->
+                                                DropdownMenuItem(
+                                                    text = { Text("Resume") },
+                                                    leadingIcon = { Icon(painter = painterResource(DualBoostIcons.PlayArrow), contentDescription = null) },
+                                                    onClick = {
+                                                        menuState.dismiss()
+                                                        viewModel.startDownload(if (state.url.isNotBlank()) state.url else viewModel.urlInput.value)
+                                                    }
+                                                )
+                                            }
+                                        )
+
+                                        customItem(
+                                            buttonGroupContent = {
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        viewModel.openCancelOrDiscardDialog(fileName = state.fileName, isPaused = true)
+                                                    },
+                                                    shapes = ButtonDefaults.shapes(),
+                                                    interactionSource = discardInteraction,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .animateWidth(discardInteraction, compressionLimit = 8.dp)
+                                                        .height(48.dp),
+                                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                                    )
+                                                ) {
+                                                    Icon(painter = painterResource(DualBoostIcons.Delete), contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text("Discard", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
+                                                }
+                                            },
+                                            menuContent = { menuState ->
+                                                DropdownMenuItem(
+                                                    text = { Text("Discard") },
+                                                    leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Delete), contentDescription = null) },
+                                                    onClick = {
+                                                        menuState.dismiss()
+                                                        viewModel.openCancelOrDiscardDialog(fileName = state.fileName, isPaused = true)
+                                                    }
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val bannersAndTilesPane: @Composable () -> Unit = {
+                Column(modifier = Modifier.fillMaxWidth()) {
 
             // Advisory Root & Tamper Awareness Banner (SEC-AUDIT-11)
             if (viewModel.isDeviceRooted) {
@@ -711,34 +1637,6 @@ fun MainScreen(
                 else -> "Standby"
             }
 
-            val wifiIsLightInDark = isDark && MaterialTheme.colorScheme.primaryContainer.luminance() > 0.30f
-            val wifiTileContainer = when {
-                !isDynamicPalette -> lerp(cardColor, wifiColor, if (isDark) 0.22f else 0.16f)
-                wifiIsLightInDark -> lerp(cardColor, materialPrimary, 0.24f)
-                else -> MaterialTheme.colorScheme.primaryContainer
-            }
-            val wifiTileIconBg = if (isDynamicPalette) MaterialTheme.colorScheme.primary else wifiColor
-            val wifiTileIconFg = if (isDynamicPalette) MaterialTheme.colorScheme.onPrimary else if (isDark) Color(0xFF0A1014) else Color.White
-            val wifiTileFg = when {
-                !isDynamicPalette || wifiIsLightInDark -> MaterialTheme.colorScheme.onSurface
-                else -> MaterialTheme.colorScheme.onPrimaryContainer
-            }
-
-            // Dynamic Android 16/17 Monet dark palettes can emit a bright pastel tertiaryContainer;
-            // keep both active radio tiles optically balanced in Dark Mode.
-            val cellIsLightInDark = isDark && MaterialTheme.colorScheme.tertiaryContainer.luminance() > 0.30f
-            val cellTileContainer = when {
-                !isDynamicPalette -> lerp(cardColor, cellularColor, if (isDark) 0.22f else 0.16f)
-                cellIsLightInDark -> lerp(cardColor, materialTertiary, 0.24f)
-                else -> MaterialTheme.colorScheme.tertiaryContainer
-            }
-            val cellTileIconBg = if (isDynamicPalette) MaterialTheme.colorScheme.tertiary else cellularColor
-            val cellTileIconFg = if (isDynamicPalette) MaterialTheme.colorScheme.onTertiary else if (isDark) Color(0xFF0F0A1A) else Color.White
-            val cellTileFg = when {
-                !isDynamicPalette || cellIsLightInDark -> MaterialTheme.colorScheme.onSurface
-                else -> MaterialTheme.colorScheme.onTertiaryContainer
-            }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -753,11 +1651,11 @@ fun MainScreen(
                     subtitle = wifiSubtitle,
                     iconRes = if (wifiAvailable) DualBoostIcons.Wifi else DualBoostIcons.WifiOff,
                     isActive = wifiAvailable,
-                    activeColor = wifiTileIconBg,
+                    activeColor = wifiStyle.iconBg,
                     signalLevel = wifiSignalLevel,
-                    activeContainerColor = wifiTileContainer,
-                    activeIconContentColor = wifiTileIconFg,
-                    activeContentColor = wifiTileFg
+                    activeContainerColor = wifiStyle.containerColor,
+                    activeIconContentColor = wifiStyle.iconFg,
+                    activeContentColor = wifiStyle.contentColor
                 )
                 NetworkCard(
                     modifier = Modifier
@@ -767,17 +1665,19 @@ fun MainScreen(
                     subtitle = cellularSubtitle,
                     iconRes = if (cellularAvailable) DualBoostIcons.SignalCellularAlt else DualBoostIcons.SignalCellularOff,
                     isActive = cellularAvailable,
-                    activeColor = cellTileIconBg,
+                    activeColor = cellStyle.iconBg,
                     signalLevel = cellularSignalLevel,
                     badgeText = if (cellularAvailable) cellularGeneration.shortLabel.takeIf { it.length <= 2 } else null,
-                    activeContainerColor = cellTileContainer,
-                    activeIconContentColor = cellTileIconFg,
-                    activeContentColor = cellTileFg
+                    activeContainerColor = cellStyle.containerColor,
+                    activeIconContentColor = cellStyle.iconFg,
+                    activeContentColor = cellStyle.contentColor
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+                }
+            }
 
+            val composerPane: @Composable () -> Unit = {
             // Download Composer Card
             Surface(
                 shape = MaterialTheme.shapes.extraLarge,
@@ -923,18 +1823,22 @@ fun MainScreen(
                                         )
                                     }
                                 }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    modifier = Modifier.size(40.dp)
+                                Box(
+                                    modifier = Modifier.size(48.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier = Modifier.size(40.dp)
+                                    ) {}
                                     ExpressiveTooltipIconButton(
                                         tooltip = "Paste from clipboard",
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onPasteFromClipboard()
                                         },
-                                        modifier = Modifier.size(40.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
                                             painter = painterResource(DualBoostIcons.ContentPaste),
@@ -959,6 +1863,33 @@ fun MainScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
+
+                    val urlHint = UrlInputValidation.resolve(urlInput)
+                    AnimatedVisibility(
+                        visible = urlHint != null,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        if (urlHint != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 14.dp, top = 6.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(DualBoostIcons.Info),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = urlHint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -1093,861 +2024,77 @@ fun MainScreen(
                     }
                 }
             }
-
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Real-Time Download Status / Results Card
-            AnimatedContent(
-                targetState = downloadState,
-                contentKey = { it::class },
-                transitionSpec = {
-                    fadeIn(animationSpec = tween(150, delayMillis = 50)) togetherWith fadeOut(animationSpec = tween(100))
-                },
-                label = "DownloadStateAnimation"
-            ) { state ->
-                when (state) {
-                    is DownloadState.Idle -> {
-                        Text(
-                            text = "Wi-Fi + mobile data acceleration for HTTPS",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                        )
-                    }
-
-                    is DownloadState.Probing -> {
-                        Surface(
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = cardColor,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(20.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    LoadingIndicator(
-                                        modifier = Modifier.size(30.dp),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.width(14.dp))
-                                    Text(
-                                        text = state.message,
-                                        style = MaterialTheme.typography.titleMediumEmphasized,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(14.dp))
-                                LinearWavyProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = DualBoostSurfaces.pill()
-                                )
-                            }
-                        }
-                    }
-
-                    is DownloadState.Downloading -> {
-                        val clampedProgress = state.progressPercentage.coerceIn(0f, 1f)
-                        val animatedProgress by animateFloatAsState(
-                            targetValue = clampedProgress,
-                            animationSpec = tween(150),
-                            label = "ProgressAnimation"
-                        )
-
-                        Surface(
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = cardColor,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(20.dp)) {
-
-                                // File Header & Tabular Percentage Badge
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                        Text(
-                                            text = cleanDisplayName(state.fileName),
-                                            style = MaterialTheme.typography.titleMediumEmphasized,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        val remainingBytes = kotlin.math.max(0L, state.totalBytes - state.downloadedBytes)
-                                        val etaSubText = state.estimatedSecondsRemaining?.let {
-                                            "${com.dualboost.downloader.data.formatEta(it)} left • ${formatBytes(remainingBytes)} remaining"
-                                        } ?: if (remainingBytes > 0 && state.totalBytes > 0) "${formatBytes(remainingBytes)} remaining" else if (state.totalBytes <= 0) "Unknown file size" else "Finishing..."
-
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = etaSubText,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Badge(
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    ) {
-                                        Text(
-                                            text = "${(clampedProgress * 100).toInt()}%",
-                                            style = MaterialTheme.typography.labelLargeEmphasized.copy(fontFeatureSettings = "tnum"),
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-
-                                // Compact Wrapping Status Pills (Zero Borders, Crisp Vector Icons)
-                                val streamReadiness = state.streamReadiness
-                                val channelMode = state.channelMode
-                                val hasBadges = state.isCloudSlicerActive ||
-                                    state.isDesktopSpoofed ||
-                                    streamReadiness != StreamReadiness.DISABLED ||
-                                    state.timeoutBadge.isNotBlank() ||
-                                    !channelMode.isDualChannel
-
-                                if (hasBadges) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (state.isCloudSlicerActive) {
-                                            StatusPillBadge(
-                                                label = "Cloud Slicer Active",
-                                                iconRes = DualBoostIcons.Bolt,
-                                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                                            )
-                                        } else if (state.isDesktopSpoofed) {
-                                            StatusPillBadge(
-                                                label = "Desktop Mode Active",
-                                                iconRes = DualBoostIcons.Bolt,
-                                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                        }
-
-                                        if (streamReadiness != StreamReadiness.DISABLED) {
-                                            val isReady = streamReadiness == StreamReadiness.READY
-                                            val bufferTargetBytes = if (state.supportsRanges) {
-                                                minOf(24 * 1024 * 1024L, state.totalBytes.coerceAtLeast(1L))
-                                            } else {
-                                                minOf(24 * 1024 * 1024L, maxOf(1024 * 1024L, (state.totalBytes.coerceAtLeast(0L) * 0.02).toLong()))
-                                            }
-                                            StatusPillBadge(
-                                                label = if (isReady) "Stream Ready • ${formatBytes(state.contiguousPlayableBytes)} buffered"
-                                                else "Buffering Stream • ${formatBytes(state.contiguousPlayableBytes)} / ${formatBytes(bufferTargetBytes)}",
-                                                iconRes = if (isReady) DualBoostIcons.PlayCircleFilled else DualBoostIcons.PlayArrow,
-                                                containerColor = if (isReady) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                                                contentColor = if (isReady) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                        }
-
-                                        if (state.timeoutBadge.isNotBlank()) {
-                                            StatusPillBadge(
-                                                label = state.timeoutBadge,
-                                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                        }
-
-                                        if (!channelMode.isDualChannel) {
-                                            val singleStreamText = if (channelMode == DownloadChannelMode.SINGLE_STREAM_CELLULAR) {
-                                                "Single-Stream • ${cellularGeneration.detailLabel}"
-                                            } else {
-                                                channelMode.displayLabel
-                                            }
-                                            StatusPillBadge(
-                                                label = singleStreamText,
-                                                iconRes = DualBoostIcons.Info,
-                                                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f),
-                                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(16.dp))
-
-                                // Monumental Tabular Hero Speed & Transfer Readout
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Bottom
-                                ) {
-                                    HeroSpeedReadout(speedMBps = state.totalSpeedMBps)
-                                    Text(
-                                        text = "${formatBytes(state.downloadedBytes)} of ${formatBytes(state.totalBytes)}",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(bottom = 5.dp)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(12.dp))
-
-                                // Sculpted Dual-Channel Progress Track with Optical Seam
-                                val sessionBytes = (state.wifiDownloadedBytes + state.cellularDownloadedBytes).coerceAtLeast(1L).toFloat()
-                                val wifiRatio = (state.wifiDownloadedBytes / sessionBytes).coerceIn(0f, 1f)
-                                val cellularRatio = (state.cellularDownloadedBytes / sessionBytes).coerceIn(0f, 1f)
-
-                                DualChannelProgressTrack(
-                                    progress = animatedProgress,
-                                    wifiRatio = wifiRatio,
-                                    cellularRatio = cellularRatio,
-                                    wifiColor = wifiColor,
-                                    cellularColor = cellularColor,
-                                    trackColor = DualBoostSurfaces.pill(),
-                                    height = 16.dp
-                                )
-
-                                Spacer(modifier = Modifier.height(12.dp))
-
-                                // Balanced Twin Color-Matched Channel Telemetry Pills
-                                val activeChannelMode = state.channelMode
-                                val isWifiInactiveInSingleStream = activeChannelMode == DownloadChannelMode.SINGLE_STREAM_CELLULAR
-                                val isCellularInactiveInSingleStream = activeChannelMode == DownloadChannelMode.SINGLE_STREAM_WIFI
-                                val cellTypeLabel = cellularGeneration.fullDisplayName
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    ChannelTelemetryPill(
-                                        label = if (isWifiInactiveInSingleStream) "${wifiDetails.shortLabel} (Inactive)" else "${wifiDetails.shortLabel} • ${com.dualboost.downloader.data.formatSpeed(state.wifiSpeedMBps)}",
-                                        iconRes = DualBoostIcons.Wifi,
-                                        dotColor = wifiColor,
-                                        isActive = !isWifiInactiveInSingleStream,
-                                        activeContainerColor = if (isDynamicPalette && !wifiIsLightInDark) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f) else lerp(insetWellColor, wifiColor, 0.18f),
-                                        activeContentColor = if (isDynamicPalette && !wifiIsLightInDark) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    ChannelTelemetryPill(
-                                        label = if (isCellularInactiveInSingleStream) "$cellTypeLabel (Inactive)" else "$cellTypeLabel • ${com.dualboost.downloader.data.formatSpeed(state.cellularSpeedMBps)}",
-                                        iconRes = DualBoostIcons.SignalCellularAlt,
-                                        dotColor = cellularColor,
-                                        isActive = !isCellularInactiveInSingleStream,
-                                        activeContainerColor = if (isDynamicPalette && !cellIsLightInDark) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f) else lerp(insetWellColor, cellularColor, 0.18f),
-                                        activeContentColor = if (isDynamicPalette && !cellIsLightInDark) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(18.dp))
-
-                                // Integrated Controls ButtonGroup (Preview + Pause + Cancel)
-                                val previewInteraction = remember { MutableInteractionSource() }
-                                val pauseInteraction = remember { MutableInteractionSource() }
-                                val cancelInteraction = remember { MutableInteractionSource() }
-                                ButtonGroup(
-                                    overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (state.isPlayable) {
-                                        customItem(
-                                            buttonGroupContent = {
-                                                Button(
-                                                    onClick = {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        onOpenFile(state.filePath, state.contentUriString)
-                                                    },
-                                                    shapes = ButtonDefaults.shapes(),
-                                                    interactionSource = previewInteraction,
-                                                    modifier = Modifier
-                                                        .weight(1.25f)
-                                                        .animateWidth(previewInteraction, compressionLimit = 8.dp)
-                                                        .height(48.dp),
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = MaterialTheme.colorScheme.primary,
-                                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                                    ),
-                                                    contentPadding = PaddingValues(horizontal = 8.dp)
-                                                ) {
-                                                    Icon(
-                                                        painter = painterResource(DualBoostIcons.PlayArrow),
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text(
-                                                        text = "Preview",
-                                                        style = MaterialTheme.typography.labelLargeEmphasized,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            },
-                                            menuContent = { menuState ->
-                                                DropdownMenuItem(
-                                                    text = { Text("Preview") },
-                                                    leadingIcon = { Icon(painter = painterResource(DualBoostIcons.PlayArrow), contentDescription = null) },
-                                                    onClick = {
-                                                        menuState.dismiss()
-                                                        onOpenFile(state.filePath, state.contentUriString)
-                                                    }
-                                                )
-                                            }
-                                        )
-                                    }
-
-                                    customItem(
-                                        buttonGroupContent = {
-                                            FilledTonalButton(
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    viewModel.pauseDownload()
-                                                },
-                                                shapes = ButtonDefaults.shapes(),
-                                                interactionSource = pauseInteraction,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .animateWidth(pauseInteraction, compressionLimit = 8.dp)
-                                                    .height(48.dp),
-                                                colors = ButtonDefaults.filledTonalButtonColors(
-                                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                                ),
-                                                contentPadding = PaddingValues(horizontal = 8.dp)
-                                            ) {
-                                                Icon(painter = painterResource(DualBoostIcons.Pause), contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text("Pause", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, softWrap = false)
-                                            }
-                                        },
-                                        menuContent = { menuState ->
-                                            DropdownMenuItem(
-                                                text = { Text("Pause") },
-                                                leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Pause), contentDescription = null) },
-                                                onClick = {
-                                                    menuState.dismiss()
-                                                    viewModel.pauseDownload()
-                                                }
-                                            )
-                                        }
-                                    )
-
-                                    customItem(
-                                        buttonGroupContent = {
-                                            FilledTonalButton(
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    viewModel.openCancelOrDiscardDialog(fileName = state.fileName, isPaused = false)
-                                                },
-                                                shapes = ButtonDefaults.shapes(),
-                                                interactionSource = cancelInteraction,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .animateWidth(cancelInteraction, compressionLimit = 8.dp)
-                                                    .height(48.dp),
-                                                colors = ButtonDefaults.filledTonalButtonColors(
-                                                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
-                                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                                ),
-                                                contentPadding = PaddingValues(horizontal = 8.dp)
-                                            ) {
-                                                Icon(painter = painterResource(DualBoostIcons.Close), contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text("Cancel", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, softWrap = false)
-                                            }
-                                        },
-                                        menuContent = { menuState ->
-                                            DropdownMenuItem(
-                                                text = { Text("Cancel") },
-                                                leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Close), contentDescription = null) },
-                                                onClick = {
-                                                    menuState.dismiss()
-                                                    viewModel.openCancelOrDiscardDialog(fileName = state.fileName, isPaused = false)
-                                                }
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    is DownloadState.AutoRecovering -> {
-                        Surface(
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = MaterialTheme.colorScheme.tertiaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(20.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    LoadingIndicator(
-                                        modifier = Modifier.size(30.dp),
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = "Auto-Recovering Network",
-                                        style = MaterialTheme.typography.titleMediumEmphasized,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "${state.message} (Retry attempt #${state.retryAttempt})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
-                                )
-                                Spacer(modifier = Modifier.height(14.dp))
-                                LinearWavyProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    trackColor = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.22f)
-                                )
-                            }
-                        }
-                    }
-
-                    is DownloadState.Completed -> {
-                        Surface(
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(20.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        shape = MaterialShapes.Cookie9Sided.toShape(),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                painter = painterResource(DualBoostIcons.Check),
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(14.dp))
-                                    Column {
-                                        Text(
-                                            text = "Download Complete!",
-                                            style = MaterialTheme.typography.titleMediumEmphasized,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                        val avgSpeedText = if (state.averageSpeedMBps > 0.0) " at ${com.dualboost.downloader.data.formatSpeed(state.averageSpeedMBps)} avg" else ""
-                                        val dualChannelText = if (state.isDualChannel) " • ${wifiDetails.shortLabel} + ${cellularGeneration.shortLabel}" else ""
-                                        Text(
-                                            text = "${formatBytes(state.totalBytes)} in ${formatDuration(state.durationSeconds)}$avgSpeedText$dualChannelText",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Surface(
-                                    shape = MaterialTheme.shapes.large,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.07f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                                        Text(
-                                            text = cleanDisplayName(state.fileName),
-                                            style = MaterialTheme.typography.titleSmallEmphasized,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                painter = painterResource(DualBoostIcons.Folder),
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(5.dp))
-                                            val savedLabel = remember(state.filePath, state.contentUriString) {
-                                                val parent = File(state.filePath).parentFile?.name
-                                                when {
-                                                    !state.contentUriString.isNullOrBlank() -> "Saved to Downloads"
-                                                    !parent.isNullOrBlank() && parent.equals("Download", ignoreCase = true) -> "Saved to Downloads"
-                                                    !parent.isNullOrBlank() -> "Saved to $parent"
-                                                    else -> "Saved to device storage"
-                                                }
-                                            }
-                                            Text(
-                                                text = savedLabel,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(16.dp))
-
-                                DownloadCompletedActions(
-                                    filePath = state.filePath,
-                                    contentUriString = state.contentUriString,
-                                    onOpenFile = onOpenFile,
-                                    onOpenFileLocation = onOpenFileLocation,
-                                    onShareFile = onShareFile
-                                )
-                            }
-                        }
-                    }
-
-                    is DownloadState.ThreatDetected -> {
-                        // Decision controls live solely in SecurityThreatDialog to avoid duplicate blocking UI / TalkBack nodes
-                        Surface(
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(18.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    painter = painterResource(DualBoostIcons.Security),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = "Download blocked — review security alert to discard or override.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                            }
-                        }
-                    }
-
-                    is DownloadState.Failed -> {
-                        Surface(
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(20.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                painter = painterResource(DualBoostIcons.Error),
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = "Download Interrupted",
-                                        style = MaterialTheme.typography.titleMediumEmphasized,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text(
-                                    text = state.error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                val retryInteraction = remember { MutableInteractionSource() }
-                                val dismissInteraction = remember { MutableInteractionSource() }
-                                ButtonGroup(
-                                    overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    customItem(
-                                        buttonGroupContent = {
-                                            Button(
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    viewModel.retryDownload()
-                                                },
-                                                shapes = ButtonDefaults.shapes(),
-                                                interactionSource = retryInteraction,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .animateWidth(retryInteraction, compressionLimit = 8.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = MaterialTheme.colorScheme.error,
-                                                    contentColor = MaterialTheme.colorScheme.onError
-                                                )
-                                            ) {
-                                                Icon(painter = painterResource(DualBoostIcons.Refresh), contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Retry", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
-                                            }
-                                        },
-                                        menuContent = { menuState ->
-                                            DropdownMenuItem(
-                                                text = { Text("Retry") },
-                                                leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Refresh), contentDescription = null) },
-                                                onClick = {
-                                                    menuState.dismiss()
-                                                    viewModel.retryDownload()
-                                                }
-                                            )
-                                        }
-                                    )
-
-                                    customItem(
-                                        buttonGroupContent = {
-                                            FilledTonalButton(
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    viewModel.resetToIdle()
-                                                },
-                                                shapes = ButtonDefaults.shapes(),
-                                                interactionSource = dismissInteraction,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .animateWidth(dismissInteraction, compressionLimit = 8.dp),
-                                                colors = ButtonDefaults.filledTonalButtonColors(
-                                                    containerColor = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.12f),
-                                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                                )
-                                            ) {
-                                                Icon(painter = painterResource(DualBoostIcons.Close), contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Dismiss", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
-                                            }
-                                        },
-                                        menuContent = { menuState ->
-                                            DropdownMenuItem(
-                                                text = { Text("Dismiss") },
-                                                leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Close), contentDescription = null) },
-                                                onClick = {
-                                                    menuState.dismiss()
-                                                    viewModel.resetToIdle()
-                                                }
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    is DownloadState.Paused -> {
-                        Surface(
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = cardColor,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(20.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f).padding(end = 10.dp)
-                                    ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                            modifier = Modifier.size(42.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    painter = painterResource(DualBoostIcons.Pause),
-                                                    contentDescription = "Paused",
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column {
-                                            Text(
-                                                text = "Download Paused",
-                                                style = MaterialTheme.typography.titleMediumEmphasized,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            if (state.fileName.isNotBlank()) {
-                                                Text(
-                                                    text = cleanDisplayName(state.fileName),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Badge(
-                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                    ) {
-                                        Text(
-                                            text = "${(state.progressPercentage.coerceIn(0f, 1f) * 100).toInt()}%",
-                                            style = MaterialTheme.typography.labelLargeEmphasized.copy(fontFeatureSettings = "tnum"),
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-
-                                if (state.isCloudSlicerActive || state.isDesktopSpoofed || state.timeoutBadge.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (state.isCloudSlicerActive) {
-                                            StatusPillBadge(
-                                                label = "Cloud Slicer",
-                                                iconRes = DualBoostIcons.Bolt,
-                                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                                            )
-                                        } else if (state.isDesktopSpoofed) {
-                                            StatusPillBadge(
-                                                label = "Desktop Mode",
-                                                iconRes = DualBoostIcons.Bolt,
-                                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                        }
-                                        if (state.timeoutBadge.isNotBlank()) {
-                                            StatusPillBadge(
-                                                label = state.timeoutBadge,
-                                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(14.dp))
-
-                                LinearWavyProgressIndicator(
-                                    progress = { state.progressPercentage.coerceIn(0f, 1f) },
-                                    amplitude = { 0f },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = DualBoostSurfaces.pill()
-                                )
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = if (state.totalBytes > 0) "${formatBytes(state.downloadedBytes)} of ${formatBytes(state.totalBytes)}" else "Chunks saved on disk",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "Saved on disk",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(18.dp))
-
-                                val resumeInteraction = remember { MutableInteractionSource() }
-                                val discardInteraction = remember { MutableInteractionSource() }
-                                ButtonGroup(
-                                    overflowIndicator = { menuState -> ButtonGroupDefaults.OverflowIndicator(menuState) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    customItem(
-                                        buttonGroupContent = {
-                                            Button(
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    viewModel.startDownload(if (state.url.isNotBlank()) state.url else viewModel.urlInput.value)
-                                                },
-                                                shapes = ButtonDefaults.shapes(),
-                                                interactionSource = resumeInteraction,
-                                                modifier = Modifier
-                                                    .weight(1.15f)
-                                                    .animateWidth(resumeInteraction, compressionLimit = 8.dp)
-                                                    .height(48.dp)
-                                            ) {
-                                                Icon(painter = painterResource(DualBoostIcons.PlayArrow), contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Resume", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
-                                            }
-                                        },
-                                        menuContent = { menuState ->
-                                            DropdownMenuItem(
-                                                text = { Text("Resume") },
-                                                leadingIcon = { Icon(painter = painterResource(DualBoostIcons.PlayArrow), contentDescription = null) },
-                                                onClick = {
-                                                    menuState.dismiss()
-                                                    viewModel.startDownload(if (state.url.isNotBlank()) state.url else viewModel.urlInput.value)
-                                                }
-                                            )
-                                        }
-                                    )
-
-                                    customItem(
-                                        buttonGroupContent = {
-                                            FilledTonalButton(
-                                                onClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    viewModel.openCancelOrDiscardDialog(fileName = state.fileName, isPaused = true)
-                                                },
-                                                shapes = ButtonDefaults.shapes(),
-                                                interactionSource = discardInteraction,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .animateWidth(discardInteraction, compressionLimit = 8.dp)
-                                                    .height(48.dp),
-                                                colors = ButtonDefaults.filledTonalButtonColors(
-                                                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
-                                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
-                                                )
-                                            ) {
-                                                Icon(painter = painterResource(DualBoostIcons.Delete), contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Discard", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
-                                            }
-                                        },
-                                        menuContent = { menuState ->
-                                            DropdownMenuItem(
-                                                text = { Text("Discard") },
-                                                leadingIcon = { Icon(painter = painterResource(DualBoostIcons.Delete), contentDescription = null) },
-                                                onClick = {
-                                                    menuState.dismiss()
-                                                    viewModel.openCancelOrDiscardDialog(fileName = state.fileName, isPaused = true)
-                                                }
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
-
-            Spacer(modifier = Modifier.height(24.dp))
+            if (isTwoPane && downloadState is DownloadState.Idle) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        bannersAndTilesPane()
+                        Spacer(modifier = Modifier.height(12.dp))
+                        statusPane()
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        composerPane()
+                    }
+                }
+            } else if (isTwoPane) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        bannersAndTilesPane()
+                        Spacer(modifier = Modifier.height(16.dp))
+                        composerPane()
+                        Spacer(modifier = Modifier.height(24.dp))
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        statusPane()
+                        Spacer(modifier = Modifier.height(24.dp))
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                ) {
+                    bannersAndTilesPane()
+                    Spacer(modifier = Modifier.height(16.dp))
+                    composerPane()
+                    Spacer(modifier = Modifier.height(20.dp))
+                    statusPane()
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
         }
     }
 

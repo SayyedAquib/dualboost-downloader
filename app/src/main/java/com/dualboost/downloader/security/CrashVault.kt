@@ -35,10 +35,16 @@ class CrashVault(
         val sanitizedMessage = sanitizeCrashLog(throwable.message ?: "")
 
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+        val threadIdValue = if (android.os.Build.VERSION.SDK_INT >= 36) {
+            thread.threadId()
+        } else {
+            @Suppress("DEPRECATION")
+            thread.id
+        }
         val crashDump = """
             =================== CRASH VAULT DUMP ===================
             Timestamp: $timestamp
-            Thread: ${thread.name} (id=${thread.id})
+            Thread: ${thread.name} (id=$threadIdValue)
             Exception: ${throwable.javaClass.name}: $sanitizedMessage
             Stack Trace:
             $stackTrace
