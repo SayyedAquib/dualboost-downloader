@@ -2418,6 +2418,27 @@ Following real Pixel 9 Light/Dark hardware screenshots of `ADR-063` and a user r
 - **Verification**: `477/477` JVM tests passing across `84` suites (`0` failures, `0` skipped — 5 new TDD suites: `Seam1UiLayoutAndMarkTddTest`, `Seam2ThroughputHistoryTddTest`, `Seam3MobileDataUsageTddTest`, `Seam4UrlAndErrorCopyTddTest`, `Seam5NotificationPolishTddTest`), `13/13` live Compose UI tests passing on Pixel 9 (`14.499s`), `lint` passing (`0` errors, `68` advisory warnings), configuration cache working and reused, `app-release.apk` (`1,983,409` bytes) installed on Pixel 9 (`53201VDAQ00067`, cold start `464 ms`), and visually verified via fresh Dark Mode, Light Mode, and Landscape screenshots (zero mojibake, zero glare).
 - **Note**: Minor landscape polish opportunity: the bottom rounded edge of `New Download` sits slightly close to the gesture bar on Pixel 9 landscape (`verticalScroll` handles it cleanly). External action still pending: redeploy `cloud-slicer/worker.js` to Cloudflare Workers.
 
+## ADR-065: Obsidian Dark & Porcelain Light Studio Redesign (Hairline Depth, Convergence Bridge & De-Pilled Composer)
+- **Date**: 2026-12-20
+- **Status**: Accepted
+
+### Context
+Live Google Pixel 9 screenshots of `ADR-064` across Light, Dark, Portrait, and Landscape modes exposed why the UI still lacked flagship polish:
+1. Dark Mode rendered a harsh pitch-black canvas (`surfaceContainerLowest`) with flat matte cards, zero edge catchlights, and mismatched radio tiles (a muted teal Wi-Fi tile beside a dull gray cellular tile topped by a glaring pale lavender `4G` circle).
+2. Light Mode used saturated baby-blue and baby-periwinkle full-tile fills that felt pastel/toy-like against a flat white card with zero elevation or hairline definition.
+3. The `New Download` composer stacked three nearly identical gray pill sausages (`Download Link`, `Watch While Downloading`, `Boost Download`) with mismatched icon sizes (`34dp` link vs `40dp` paste) and misaligned text rails.
+4. Stacked landscape compact `NetworkCard` tiles became bloated full capsules next to the composer card, and Portrait `Idle` left ~35% dead empty bottom space on the 20:9 screen.
+
+### Decision
+1. **Studio Surface & Hairline Architecture (`MainUiState.kt`, `Theme.kt`)**: Added `resolveStudioSurfaceColors(...)` (`StudioSurfaceColors`), `resolveChannelAccentPair(...)` (`ChannelAccentPair`), and concentric `DualBoostRadii` (`Card = 22.dp`, `CompactCard = 18.dp`, `Banner = 16.dp`, `Control = 14.dp`, `Inset = 12.dp`, `Chip = 10.dp`). Dark Mode uses a rich velvet obsidian canvas (`#0C1016` floor, `#151A22` cards) with top-lit specular hairline borders (`13% → 4%` white gradient); Light Mode uses crisp white ceramic cards (`2.dp` subtle shadow + hairline border) over a cool porcelain canvas (`#F1F4F9`). Native v31 splash screens match both floors verbatim.
+2. **Optically Balanced Dual-Channel Accents (`resolveChannelAccentPair`)**: Blends dynamic Monet tokens toward precision cerulean (Wi-Fi) and royal iris-violet (Cellular) while leaving user-selected custom `StreamPalette` themes untouched, ensuring both radios read with equal brightness and WCAG AA contrast on any wallpaper.
+3. **Signature Convergence & Telemetry (`DualBoostDesignComponents.kt`)**: Added `DualStreamConvergenceBridge` (cubic-Bézier dual-lane connector uniting both radio tiles into the composer), `DualChannelStatusPill` (twin luminous dots inside a hairline capsule replacing the generic gray lightning pill), sleeker `SignalBarsIndicator`, `11.dp` `DualChannelProgressTrack`, smooth cubic-Bézier `DualChannelSparkline` with endpoint markers, and a quiet `TrustCapabilitiesFooter` (`Threat Guard`, `Resume-safe`, `HTTPS only`) grounding tall 20:9 portrait screens.
+4. **Precision Composer & Cards (`MainActivity.kt`, `SecurityThreatDialog.kt`, `SocialMediaModalSheet.kt`)**: Replaced the sausage-pile composer with a concentric `OutlinedTextField` (`14.dp` radius, uniform `20.dp` link icon & `34.dp` paste chip inside a `48.dp` touch target), a hairline `HorizontalDivider` opening `Watch While Downloading` directly onto the card canvas (zero nested box), and a `54.dp` `14.dp`-radius CTA (luminous active accent vs poised bordered dormant state). Unified `NetworkCard` (`22.dp` portrait / `18.dp` landscape compact), status cards, dialogs, and bottom sheets to the same surface/border/radius grammar.
+
+### Consequences
+- **Verification**: Added `UiPremiumPolishTddTest.kt` (`4` new TDD tests). `.\gradlew.bat testDebugUnitTest compileDebugAndroidTestKotlin lint assembleRelease --console=plain` succeeded (`481/481` JVM tests across `85` suites, `0` failures, `0` errors, `0` skipped, `lint` `0` errors / `11` warnings in SARIF report). After live Pixel 9 (`53201VDAQ00067`) screenshot review, applied two final micro-refinements (`DualStreamConvergenceBridge` height `22.dp → 26.dp` with nexus dot centered at `50%`, and `4.dp` inner scroll padding on both landscape columns to prevent Light Mode's `2.dp` ceramic shadow clipping), rebuilt `app-release.apk`, installed cleanly on Pixel 9 (`COLD` launch `326 ms`, zero logcat errors), and visually verified Dark/Light Portrait, Landscape, Clipboard Banner, and Active Enabled CTA views (`ADR-065` complete).
+- **Note**: `connectedDebugAndroidTest` skipped install due to `INSTALL_FAILED_UPDATE_INCOMPATIBLE` against the installed release-signed APK (left intact to preserve device app data).
+
 
 
 

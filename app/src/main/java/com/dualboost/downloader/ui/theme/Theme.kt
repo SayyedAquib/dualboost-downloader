@@ -1,112 +1,118 @@
 package com.dualboost.downloader.ui.theme
 
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dualboost.downloader.ui.StudioSurfaceColors
+import com.dualboost.downloader.ui.resolveStudioSurfaceColors
 
 internal val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFF6BD6FF),
-    onPrimary = Color(0xFF003549),
-    primaryContainer = Color(0xFF004D69),
-    onPrimaryContainer = Color(0xFFC6EAFF),
+    primary = Color(0xFF4CC9FF),
+    onPrimary = Color(0xFF002636),
+    primaryContainer = Color(0xFF083E58),
+    onPrimaryContainer = Color(0xFFC8EEFF),
 
-    secondary = Color(0xFFB4C8F8),
-    onSecondary = Color(0xFF172B54),
-    secondaryContainer = Color(0xFF2B3B5C),
-    onSecondaryContainer = Color(0xFFDCE5F9),
+    secondary = Color(0xFFB4C6E6),
+    onSecondary = Color(0xFF16253E),
+    secondaryContainer = Color(0xFF233044),
+    onSecondaryContainer = Color(0xFFDCE6F7),
 
-    tertiary = Color(0xFFC8B6FF),
-    onTertiary = Color(0xFF331C68),
-    tertiaryContainer = Color(0xFF4A3580),
-    onTertiaryContainer = Color(0xFFEBE1FF),
+    tertiary = Color(0xFFA88FFF),
+    onTertiary = Color(0xFF241357),
+    tertiaryContainer = Color(0xFF392B68),
+    onTertiaryContainer = Color(0xFFEBE3FF),
 
-    background = Color(0xFF0B0E11),
-    onBackground = Color(0xFFE6E9ED),
-    surface = Color(0xFF0B0E11),
-    onSurface = Color(0xFFE6E9ED),
-    surfaceVariant = Color(0xFF3A414A),
-    onSurfaceVariant = Color(0xFF9DA7B3),
-    surfaceContainerLowest = Color(0xFF090B0E),
-    surfaceContainerLow = Color(0xFF12161B),
-    surfaceContainer = Color(0xFF171B20),
-    surfaceContainerHigh = Color(0xFF20252C),
-    surfaceContainerHighest = Color(0xFF2B313A),
-    surfaceBright = Color(0xFF323943),
-    surfaceDim = Color(0xFF090B0E),
-    outline = Color(0xFF7B8591),
-    outlineVariant = Color(0xFF30363E),
+    background = Color(0xFF0C1016),
+    onBackground = Color(0xFFEDF1F7),
+    surface = Color(0xFF0C1016),
+    onSurface = Color(0xFFEDF1F7),
+    surfaceVariant = Color(0xFF28303E),
+    onSurfaceVariant = Color(0xFF9AA6B8),
+    surfaceContainerLowest = Color(0xFF0A0D12),
+    surfaceContainerLow = Color(0xFF10141B),
+    surfaceContainer = Color(0xFF151A22),
+    surfaceContainerHigh = Color(0xFF1C222D),
+    surfaceContainerHighest = Color(0xFF252D3B),
+    surfaceBright = Color(0xFF303949),
+    surfaceDim = Color(0xFF0A0D12),
+    outline = Color(0xFF707D91),
+    outlineVariant = Color(0xFF27303D),
 
-    primaryFixed = Color(0xFFC6EAFF),
-    primaryFixedDim = Color(0xFF6BD6FF),
-    onPrimaryFixed = Color(0xFF001E2B),
-    onPrimaryFixedVariant = Color(0xFF004D69),
-    secondaryFixed = Color(0xFFDCE5F9),
-    secondaryFixedDim = Color(0xFFB4C8F8),
-    onSecondaryFixed = Color(0xFF0F1D3A),
-    onSecondaryFixedVariant = Color(0xFF2B3B5C),
-    tertiaryFixed = Color(0xFFEBE1FF),
-    tertiaryFixedDim = Color(0xFFC8B6FF),
-    onTertiaryFixed = Color(0xFF200E4B),
-    onTertiaryFixedVariant = Color(0xFF4A3580),
+    primaryFixed = Color(0xFFC8EEFF),
+    primaryFixedDim = Color(0xFF4CC9FF),
+    onPrimaryFixed = Color(0xFF001D2B),
+    onPrimaryFixedVariant = Color(0xFF083E58),
+    secondaryFixed = Color(0xFFDCE6F7),
+    secondaryFixedDim = Color(0xFFB4C6E6),
+    onSecondaryFixed = Color(0xFF0E1B30),
+    onSecondaryFixedVariant = Color(0xFF233044),
+    tertiaryFixed = Color(0xFFEBE3FF),
+    tertiaryFixedDim = Color(0xFFA88FFF),
+    onTertiaryFixed = Color(0xFF1B0C45),
+    onTertiaryFixedVariant = Color(0xFF392B68),
 
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
-    errorContainer = Color(0xFF8C1D18),
+    errorContainer = Color(0xFF7A1D1B),
     onErrorContainer = Color(0xFFFFDAD6)
 )
 
 internal val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF00658A),
+    primary = Color(0xFF006FB8),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFC6EAFF),
-    onPrimaryContainer = Color(0xFF001E2B),
+    primaryContainer = Color(0xFFD6EEFF),
+    onPrimaryContainer = Color(0xFF001E33),
 
-    secondary = Color(0xFF465A85),
+    secondary = Color(0xFF445572),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFDCE5F9),
-    onSecondaryContainer = Color(0xFF0F1D3A),
+    secondaryContainer = Color(0xFFE2E9F4),
+    onSecondaryContainer = Color(0xFF13223A),
 
-    tertiary = Color(0xFF644CA2),
+    tertiary = Color(0xFF5D3FD3),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFEBE1FF),
-    onTertiaryContainer = Color(0xFF200E4B),
+    tertiaryContainer = Color(0xFFECE6FF),
+    onTertiaryContainer = Color(0xFF1F1054),
 
-    background = Color(0xFFF5F7FA),
-    onBackground = Color(0xFF15191E),
-    surface = Color(0xFFF5F7FA),
-    onSurface = Color(0xFF15191E),
-    surfaceVariant = Color(0xFFDCE2EA),
-    onSurfaceVariant = Color(0xFF535D68),
+    background = Color(0xFFF1F4F9),
+    onBackground = Color(0xFF11161F),
+    surface = Color(0xFFF1F4F9),
+    onSurface = Color(0xFF11161F),
+    surfaceVariant = Color(0xFFE1E6EF),
+    onSurfaceVariant = Color(0xFF515E72),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFEFF2F7),
-    surfaceContainer = Color(0xFFE8ECF2),
-    surfaceContainerHigh = Color(0xFFE2E7EE),
-    surfaceContainerHighest = Color(0xFFDCE2EA),
+    surfaceContainerLow = Color(0xFFF3F6FA),
+    surfaceContainer = Color(0xFFEBEEF4),
+    surfaceContainerHigh = Color(0xFFE5EAF2),
+    surfaceContainerHighest = Color(0xFFDCE2EC),
     surfaceBright = Color(0xFFFFFFFF),
-    surfaceDim = Color(0xFFD5DCE4),
-    outline = Color(0xFF6D7681),
-    outlineVariant = Color(0xFFC5CDD6),
+    surfaceDim = Color(0xFFD4DBE6),
+    outline = Color(0xFF6A778B),
+    outlineVariant = Color(0xFFC8D0DC),
 
-    primaryFixed = Color(0xFFC6EAFF),
-    primaryFixedDim = Color(0xFF6BD6FF),
-    onPrimaryFixed = Color(0xFF001E2B),
-    onPrimaryFixedVariant = Color(0xFF004D69),
-    secondaryFixed = Color(0xFFDCE5F9),
-    secondaryFixedDim = Color(0xFFB4C8F8),
-    onSecondaryFixed = Color(0xFF0F1D3A),
-    onSecondaryFixedVariant = Color(0xFF2B3B5C),
-    tertiaryFixed = Color(0xFFEBE1FF),
-    tertiaryFixedDim = Color(0xFFC8B6FF),
-    onTertiaryFixed = Color(0xFF200E4B),
-    onTertiaryFixedVariant = Color(0xFF4A3580),
+    primaryFixed = Color(0xFFD6EEFF),
+    primaryFixedDim = Color(0xFF4CC9FF),
+    onPrimaryFixed = Color(0xFF001E33),
+    onPrimaryFixedVariant = Color(0xFF004F82),
+    secondaryFixed = Color(0xFFE2E9F4),
+    secondaryFixedDim = Color(0xFFB4C6E6),
+    onSecondaryFixed = Color(0xFF13223A),
+    onSecondaryFixedVariant = Color(0xFF2B3B54),
+    tertiaryFixed = Color(0xFFECE6FF),
+    tertiaryFixedDim = Color(0xFFA88FFF),
+    onTertiaryFixed = Color(0xFF1F1054),
+    onTertiaryFixedVariant = Color(0xFF3E2699),
 
     error = Color(0xFFBA1A1A),
     onError = Color(0xFFFFFFFF),
@@ -266,58 +272,91 @@ internal val DualBoostTypography = Typography(
 )
 
 /**
- * Tonal surface tier helpers for Rich Material 3 Expressive Monet layering:
- * - Light Mode: crisp white floating cards over a soft wallpaper-tinted Monet canvas.
- * - Dark Mode: lifted Monet charcoal cards over a deep rich Monet charcoal canvas.
+ * Concentric precision radius family so nested controls harmonize with parent cards
+ * across both phone portrait and compact landscape tiles.
+ */
+object DualBoostRadii {
+    val Card = RoundedCornerShape(22.dp)
+    val CompactCard = RoundedCornerShape(18.dp)
+    val Banner = RoundedCornerShape(16.dp)
+    val Control = RoundedCornerShape(14.dp)
+    val Inset = RoundedCornerShape(12.dp)
+    val Chip = RoundedCornerShape(10.dp)
+}
+
+/**
+ * Calibrated studio surface & hairline helpers for both Obsidian Dark and Porcelain Light modes.
  */
 object DualBoostSurfaces {
     @Composable
     @ReadOnlyComposable
-    fun canvas(): Color {
-        val scheme = MaterialTheme.colorScheme
-        return if (isSystemInDarkTheme()) scheme.surfaceContainerLowest else scheme.surfaceContainer
+    fun current(): StudioSurfaceColors {
+        return resolveStudioSurfaceColors(isDark = isSystemInDarkTheme(), scheme = MaterialTheme.colorScheme)
     }
 
     @Composable
     @ReadOnlyComposable
-    fun card(): Color {
-        val scheme = MaterialTheme.colorScheme
-        return if (isSystemInDarkTheme()) scheme.surfaceContainer else scheme.surfaceContainerLowest
+    fun canvas(): Color = current().canvas
+
+    @Composable
+    @ReadOnlyComposable
+    fun card(): Color = current().card
+
+    @Composable
+    @ReadOnlyComposable
+    fun insetWell(): Color = current().insetWell
+
+    @Composable
+    @ReadOnlyComposable
+    fun pill(): Color = current().pill
+
+    @Composable
+    @ReadOnlyComposable
+    fun standbyTile(): Color = current().standbyTile
+
+    @Composable
+    @ReadOnlyComposable
+    fun sheet(): Color = current().sheet
+
+    @Composable
+    @ReadOnlyComposable
+    fun dialog(): Color = current().dialog
+
+    @Composable
+    @ReadOnlyComposable
+    fun divider(): Color = current().divider
+
+    @Composable
+    @ReadOnlyComposable
+    fun cardBorder(): BorderStroke {
+        val s = current()
+        return BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(listOf(s.borderTop, s.borderBottom))
+        )
     }
 
     @Composable
     @ReadOnlyComposable
-    fun insetWell(): Color {
-        val scheme = MaterialTheme.colorScheme
-        return if (isSystemInDarkTheme()) scheme.surfaceContainerHigh else scheme.surfaceContainerLow
+    fun accentCardBorder(accent: Color): BorderStroke {
+        val isDark = isSystemInDarkTheme()
+        return BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                listOf(
+                    accent.copy(alpha = if (isDark) 0.36f else 0.28f),
+                    accent.copy(alpha = if (isDark) 0.12f else 0.10f)
+                )
+            )
+        )
     }
 
     @Composable
     @ReadOnlyComposable
-    fun pill(): Color {
-        val scheme = MaterialTheme.colorScheme
-        return if (isSystemInDarkTheme()) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh
-    }
-
-    @Composable
-    @ReadOnlyComposable
-    fun standbyTile(): Color {
-        val scheme = MaterialTheme.colorScheme
-        return if (isSystemInDarkTheme()) scheme.surfaceContainerLow else scheme.surfaceContainerLowest.copy(alpha = 0.72f)
-    }
-
-    @Composable
-    @ReadOnlyComposable
-    fun sheet(): Color {
-        val scheme = MaterialTheme.colorScheme
-        return if (isSystemInDarkTheme()) scheme.surfaceContainer else scheme.surfaceContainerLowest
-    }
-
-    @Composable
-    @ReadOnlyComposable
-    fun dialog(): Color {
-        val scheme = MaterialTheme.colorScheme
-        return if (isSystemInDarkTheme()) scheme.surfaceContainer else scheme.surfaceContainerLowest
+    fun subtleControlBorder(): BorderStroke {
+        val isDark = isSystemInDarkTheme()
+        val c = if (isDark) Color.White.copy(alpha = 0.09f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
+        return BorderStroke(width = 1.dp, color = c)
     }
 }
 

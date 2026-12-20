@@ -23,6 +23,7 @@ import com.dualboost.downloader.social.MediaQuality
 import com.dualboost.downloader.social.SocialIntakeState
 import com.dualboost.downloader.social.SocialPlatform
 import com.dualboost.downloader.ui.theme.DualBoostIcons
+import com.dualboost.downloader.ui.theme.DualBoostRadii
 import com.dualboost.downloader.ui.theme.DualBoostSurfaces
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -107,8 +108,9 @@ fun SocialMediaModalSheet(
 
                     // URL Preview
                     Surface(
-                        shape = MaterialTheme.shapes.medium,
+                        shape = DualBoostRadii.Inset,
                         color = DualBoostSurfaces.insetWell(),
+                        border = DualBoostSurfaces.subtleControlBorder(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(

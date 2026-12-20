@@ -3,8 +3,10 @@ package com.dualboost.downloader.ui
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -23,7 +25,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
@@ -36,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dualboost.downloader.data.formatSpeed
 import com.dualboost.downloader.data.formatSpeedComponents
+import com.dualboost.downloader.ui.theme.DualBoostIcons
+import com.dualboost.downloader.ui.theme.DualBoostRadii
 import com.dualboost.downloader.ui.theme.DualBoostSurfaces
 
 /**
@@ -62,7 +68,7 @@ fun DualBoostBrandMark(
         // Left diagonal capsule (Wi-Fi stream)
         drawLine(
             brush = Brush.linearGradient(
-                colors = listOf(lerp(wifiColor, accentShaftColor, 0.2f), wifiColor),
+                colors = listOf(lerp(wifiColor, accentShaftColor, 0.25f), wifiColor),
                 start = Offset(28f * s, 45f * s),
                 end = Offset(54f * s, 71f * s)
             ),
@@ -75,7 +81,7 @@ fun DualBoostBrandMark(
         // Right diagonal capsule (Cellular stream)
         drawLine(
             brush = Brush.linearGradient(
-                colors = listOf(cellularColor, lerp(cellularColor, wifiColor, 0.18f)),
+                colors = listOf(cellularColor, lerp(cellularColor, wifiColor, 0.16f)),
                 start = Offset(80f * s, 45f * s),
                 end = Offset(54f * s, 71f * s)
             ),
@@ -120,7 +126,180 @@ fun DualBoostBrandMark(
 }
 
 /**
- * Crisp 4-bar hardware capsule signal strength meter harmonized with tonal container surfaces.
+ * Architectural dual-lane convergence bridge visually uniting both physical radios
+ * into a single accelerated download pipe above the composer card.
+ */
+@Composable
+fun DualStreamConvergenceBridge(
+    isWifiActive: Boolean,
+    isCellularActive: Boolean,
+    isTransferring: Boolean,
+    wifiColor: Color,
+    cellularColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val isDark = isSystemInDarkTheme()
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.22f else 0.18f)
+    val leftColor by animateColorAsState(
+        targetValue = if (isWifiActive) wifiColor.copy(alpha = if (isTransferring) 0.85f else 0.58f) else inactiveColor,
+        animationSpec = tween(280),
+        label = "BridgeWifiColor"
+    )
+    val rightColor by animateColorAsState(
+        targetValue = if (isCellularActive) cellularColor.copy(alpha = if (isTransferring) 0.85f else 0.58f) else inactiveColor,
+        animationSpec = tween(280),
+        label = "BridgeCellColor"
+    )
+    val bothActive = isWifiActive && isCellularActive
+    val nexusColor by animateColorAsState(
+        targetValue = when {
+            bothActive -> lerp(wifiColor, cellularColor, 0.5f)
+            isWifiActive -> wifiColor
+            isCellularActive -> cellularColor
+            else -> inactiveColor
+        },
+        animationSpec = tween(280),
+        label = "BridgeNexusColor"
+    )
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(26.dp)
+    ) {
+        val w = size.width
+        val h = size.height
+        val strokeWidth = if (isTransferring) 2.dp.toPx() else 1.5.dp.toPx()
+        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()), 0f)
+
+        val leftStartX = (w - 12.dp.toPx()) * 0.25f
+        val rightStartX = w - leftStartX
+        val centerX = w * 0.5f
+        val endY = h
+
+        val leftPath = Path().apply {
+            moveTo(leftStartX, 0f)
+            cubicTo(leftStartX, h * 0.65f, centerX, h * 0.25f, centerX, endY)
+        }
+        val rightPath = Path().apply {
+            moveTo(rightStartX, 0f)
+            cubicTo(rightStartX, h * 0.65f, centerX, h * 0.25f, centerX, endY)
+        }
+
+        drawPath(
+            path = leftPath,
+            color = leftColor,
+            style = Stroke(
+                width = strokeWidth,
+                cap = StrokeCap.Round,
+                pathEffect = if (isWifiActive) null else dashEffect
+            )
+        )
+        drawPath(
+            path = rightPath,
+            color = rightColor,
+            style = Stroke(
+                width = strokeWidth,
+                cap = StrokeCap.Round,
+                pathEffect = if (isCellularActive) null else dashEffect
+            )
+        )
+
+        // Subtle luminous convergence node centered between tiles and composer
+        val dotY = h * 0.50f
+        if (bothActive || isTransferring) {
+            drawCircle(
+                color = nexusColor.copy(alpha = if (isTransferring) 0.30f else 0.18f),
+                radius = if (isTransferring) 7.dp.toPx() else 5.5.dp.toPx(),
+                center = Offset(centerX, dotY)
+            )
+        }
+        drawCircle(
+            color = nexusColor,
+            radius = if (isTransferring) 3.dp.toPx() else 2.5.dp.toPx(),
+            center = Offset(centerX, dotY)
+        )
+    }
+}
+
+/**
+ * Refined status indicator pill displaying twin luminous channel dots when both radios are ready.
+ */
+@Composable
+fun DualChannelStatusPill(
+    label: String,
+    isWifiReady: Boolean,
+    isCellularReady: Boolean,
+    wifiColor: Color,
+    cellularColor: Color,
+    isWarningOrError: Boolean = false,
+    warningColor: Color = MaterialTheme.colorScheme.error,
+    modifier: Modifier = Modifier
+) {
+    val isDark = isSystemInDarkTheme()
+    val container = if (isWarningOrError) {
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = if (isDark) 0.65f else 0.90f)
+    } else {
+        DualBoostSurfaces.card()
+    }
+    val border = if (isWarningOrError) {
+        BorderStroke(1.dp, warningColor.copy(alpha = 0.30f))
+    } else {
+        DualBoostSurfaces.subtleControlBorder()
+    }
+    val fg = if (isWarningOrError) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val offDot = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.24f)
+
+    Surface(
+        shape = CircleShape,
+        color = container,
+        border = border,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            if (isWarningOrError) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(warningColor)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (isWifiReady) wifiColor else offDot)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (isCellularReady) cellularColor else offDot)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmallEmphasized,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Crisp 4-bar hardware capsule signal strength meter harmonized with studio tiles.
  */
 @Composable
 fun SignalBarsIndicator(
@@ -128,16 +307,16 @@ fun SignalBarsIndicator(
     isActive: Boolean,
     activeColor: Color,
     modifier: Modifier = Modifier,
-    inactiveColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f)
+    inactiveColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.20f)
 ) {
     val clamped = if (isActive) level.coerceIn(0, 4) else 0
 
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        val barHeights = listOf(6.dp, 10.dp, 14.dp, 18.dp)
+        val barHeights = listOf(5.dp, 8.dp, 12.dp, 16.dp)
         barHeights.forEachIndexed { idx, height ->
             val filled = isActive && idx < clamped
             val barColor by animateColorAsState(
@@ -147,7 +326,7 @@ fun SignalBarsIndicator(
             )
             Box(
                 modifier = Modifier
-                    .width(4.dp)
+                    .width(3.dp)
                     .height(height)
                     .clip(CircleShape)
                     .background(barColor)
@@ -184,9 +363,9 @@ fun HeroSpeedReadout(
         buildAnnotatedString {
             withStyle(
                 SpanStyle(
-                    fontSize = 38.sp,
+                    fontSize = 40.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-1.1).sp,
+                    letterSpacing = (-1.3).sp,
                     color = valueColor
                 )
             ) {
@@ -195,7 +374,7 @@ fun HeroSpeedReadout(
             append(" ")
             withStyle(
                 SpanStyle(
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.sp,
                     color = unitColor
@@ -208,9 +387,9 @@ fun HeroSpeedReadout(
         buildAnnotatedString {
             withStyle(
                 SpanStyle(
-                    fontSize = 38.sp,
+                    fontSize = 40.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-1.1).sp,
+                    letterSpacing = (-1.3).sp,
                     color = valueColor
                 )
             ) {
@@ -239,8 +418,8 @@ fun DualChannelProgressTrack(
     wifiColor: Color,
     cellularColor: Color,
     modifier: Modifier = Modifier,
-    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
-    height: Dp = 16.dp
+    trackColor: Color = DualBoostSurfaces.pill(),
+    height: Dp = 11.dp
 ) {
     val clampedProgress = progress.coerceIn(0f, 1f)
     Canvas(
@@ -268,7 +447,7 @@ fun DualChannelProgressTrack(
         val normCell = (cellularRatio / totalRatio).coerceIn(0f, 1f)
 
         val hasBoth = normWifi > 0.02f && normCell > 0.02f && filledWidth > 14.dp.toPx()
-        val seam = if (hasBoth) 3.dp.toPx() else 0f
+        val seam = if (hasBoth) 2.5.dp.toPx() else 0f
 
         if (hasBoth) {
             val wifiW = ((filledWidth - seam) * normWifi).coerceAtLeast(h * 0.5f)
@@ -300,7 +479,7 @@ fun DualChannelProgressTrack(
 }
 
 /**
- * Borderless tonal status pill with crisp vector icon replacing emoji/outlined chips.
+ * Refined status pill with crisp vector icon and subtle hairline edge.
  */
 @Composable
 fun StatusPillBadge(
@@ -308,16 +487,18 @@ fun StatusPillBadge(
     containerColor: Color,
     contentColor: Color,
     modifier: Modifier = Modifier,
+    border: BorderStroke? = null,
     @DrawableRes iconRes: Int? = null
 ) {
     Surface(
-        shape = CircleShape,
+        shape = DualBoostRadii.Chip,
         color = containerColor,
+        border = border,
         modifier = modifier
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
         ) {
             if (iconRes != null) {
                 Icon(
@@ -340,7 +521,7 @@ fun StatusPillBadge(
 }
 
 /**
- * Balanced single-line channel readout pill harmonized with its matching radio container hue.
+ * Balanced single-line channel readout chip with concentric radius and translucent accent tint.
  */
 @Composable
 fun ChannelTelemetryPill(
@@ -349,22 +530,29 @@ fun ChannelTelemetryPill(
     dotColor: Color,
     isActive: Boolean,
     modifier: Modifier = Modifier,
-    activeContainerColor: Color = DualBoostSurfaces.insetWell(),
+    activeContainerColor: Color = dotColor.copy(alpha = 0.12f),
     activeContentColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
+    val borderColor = if (isActive) {
+        dotColor.copy(alpha = if (isSystemInDarkTheme()) 0.28f else 0.22f)
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+    }
+
     Surface(
-        shape = CircleShape,
+        shape = DualBoostRadii.Inset,
         color = if (isActive) activeContainerColor else DualBoostSurfaces.insetWell(),
+        border = BorderStroke(1.dp, borderColor),
         modifier = modifier
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(6.dp)
                     .clip(CircleShape)
                     .background(if (isActive) dotColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f))
             )
@@ -372,7 +560,7 @@ fun ChannelTelemetryPill(
             Icon(
                 painter = painterResource(iconRes),
                 contentDescription = null,
-                tint = if (isActive) activeContentColor.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                tint = if (isActive) dotColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
                 modifier = Modifier.size(14.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
@@ -391,7 +579,8 @@ fun ChannelTelemetryPill(
 }
 
 /**
- * Minimal dual-line throughput sparkline showing live Wi-Fi vs Cellular speeds over recent samples.
+ * Smooth cubic-Bezier dual-line throughput sparkline showing live Wi-Fi vs Cellular speeds
+ * with faint horizontal reference line and glowing right-edge endpoint dots.
  */
 @Composable
 fun DualChannelSparkline(
@@ -400,74 +589,142 @@ fun DualChannelSparkline(
     wifiColor: Color,
     cellularColor: Color,
     modifier: Modifier = Modifier,
-    height: Dp = 44.dp
+    height: Dp = 54.dp
 ) {
-    val gridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.14f)
+    val gridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
     val safePeak = maxOf(1.0, if (peakSpeedMBps.isFinite()) peakSpeedMBps else 1.0)
 
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(MaterialTheme.shapes.medium)
-            .background(DualBoostSurfaces.insetWell())
+    Surface(
+        shape = DualBoostRadii.Inset,
+        color = DualBoostSurfaces.insetWell(),
+        border = DualBoostSurfaces.subtleControlBorder(),
+        modifier = modifier.fillMaxWidth()
     ) {
-        val w = size.width
-        val h = size.height
-        val padY = 6.dp.toPx()
-        val usableH = (h - padY * 2f).coerceAtLeast(1f)
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(height)
+        ) {
+            val w = size.width
+            val h = size.height
+            val padY = 8.dp.toPx()
+            val padX = 6.dp.toPx()
+            val usableW = (w - padX * 2f).coerceAtLeast(1f)
+            val usableH = (h - padY * 2f).coerceAtLeast(1f)
+            val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()), 0f)
 
-        // Quiet mid reference line
-        drawLine(
-            color = gridColor,
-            start = Offset(0f, h * 0.5f),
-            end = Offset(w, h * 0.5f),
-            strokeWidth = 1.dp.toPx()
-        )
+            drawLine(
+                color = gridColor,
+                start = Offset(padX, h * 0.5f),
+                end = Offset(w - padX, h * 0.5f),
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = dash
+            )
 
-        if (samples.size < 2) return@Canvas
-        val stepX = w / (samples.size - 1).coerceAtLeast(1)
+            if (samples.size < 2) return@Canvas
+            val stepX = usableW / (samples.size - 1).coerceAtLeast(1)
 
-        fun buildSeriesPath(selector: (SpeedSample) -> Double): Path {
-            val p = Path()
-            samples.forEachIndexed { idx, sample ->
-                val v = selector(sample).coerceIn(0.0, safePeak)
-                val x = idx * stepX
-                val y = padY + usableH * (1f - (v / safePeak).toFloat())
-                if (idx == 0) p.moveTo(x, y) else p.lineTo(x, y)
+            fun pointsFor(selector: (SpeedSample) -> Double): List<Offset> {
+                return samples.mapIndexed { idx, sample ->
+                    val v = selector(sample).coerceIn(0.0, safePeak)
+                    val x = padX + idx * stepX
+                    val y = padY + usableH * (1f - (v / safePeak).toFloat())
+                    Offset(x, y)
+                }
             }
-            return p
+
+            fun smoothPath(pts: List<Offset>): Path {
+                val p = Path()
+                p.moveTo(pts.first().x, pts.first().y)
+                for (i in 0 until pts.size - 1) {
+                    val p0 = pts[i]
+                    val p1 = pts[i + 1]
+                    val midX = (p0.x + p1.x) * 0.5f
+                    p.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+                }
+                return p
+            }
+
+            val wifiPts = pointsFor { it.wifiMBps }
+            val cellPts = pointsFor { it.cellularMBps }
+            val wifiPath = smoothPath(wifiPts)
+            val cellPath = smoothPath(cellPts)
+
+            val wifiFill = Path().apply {
+                addPath(wifiPath)
+                lineTo(wifiPts.last().x, h)
+                lineTo(wifiPts.first().x, h)
+                close()
+            }
+            drawPath(wifiFill, brush = Brush.verticalGradient(listOf(wifiColor.copy(alpha = 0.20f), Color.Transparent)))
+
+            val cellFill = Path().apply {
+                addPath(cellPath)
+                lineTo(cellPts.last().x, h)
+                lineTo(cellPts.first().x, h)
+                close()
+            }
+            drawPath(cellFill, brush = Brush.verticalGradient(listOf(cellularColor.copy(alpha = 0.20f), Color.Transparent)))
+
+            drawPath(
+                path = wifiPath,
+                color = wifiColor,
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            )
+            drawPath(
+                path = cellPath,
+                color = cellularColor,
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            // Crisp live endpoint markers
+            drawCircle(color = wifiColor, radius = 3.dp.toPx(), center = wifiPts.last())
+            drawCircle(color = cellularColor, radius = 3.dp.toPx(), center = cellPts.last())
         }
+    }
+}
 
-        val wifiPath = buildSeriesPath { it.wifiMBps }
-        val cellPath = buildSeriesPath { it.cellularMBps }
+/**
+ * Whisper-quiet consumer trust strip grounding the bottom of tall displays with zero card chrome.
+ */
+@Composable
+fun TrustCapabilitiesFooter(
+    modifier: Modifier = Modifier
+) {
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TrustItem(iconRes = DualBoostIcons.Shield, label = "Threat Guard", color = mutedColor)
+        TrustItem(iconRes = DualBoostIcons.Refresh, label = "Resume-safe", color = mutedColor)
+        TrustItem(iconRes = DualBoostIcons.Security, label = "HTTPS only", color = mutedColor)
+    }
+}
 
-        // Soft translucent fills under each curve
-        val wifiFill = Path().apply {
-            addPath(wifiPath)
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
-        drawPath(wifiFill, brush = Brush.verticalGradient(listOf(wifiColor.copy(alpha = 0.22f), Color.Transparent)))
-
-        val cellFill = Path().apply {
-            addPath(cellPath)
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
-        drawPath(cellFill, brush = Brush.verticalGradient(listOf(cellularColor.copy(alpha = 0.22f), Color.Transparent)))
-
-        drawPath(
-            path = wifiPath,
-            color = wifiColor,
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+@Composable
+private fun TrustItem(
+    @DrawableRes iconRes: Int,
+    label: String,
+    color: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(13.dp)
         )
-        drawPath(
-            path = cellPath,
-            color = cellularColor,
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

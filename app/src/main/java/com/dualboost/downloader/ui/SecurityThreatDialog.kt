@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.dualboost.downloader.data.DownloadState
 import com.dualboost.downloader.security.ThreatSeverity
 import com.dualboost.downloader.ui.theme.DualBoostIcons
+import com.dualboost.downloader.ui.theme.DualBoostRadii
 import com.dualboost.downloader.ui.theme.DualBoostSurfaces
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -79,8 +80,9 @@ fun SecurityThreatDialog(
                 )
 
                 Surface(
-                    shape = MaterialTheme.shapes.large,
+                    shape = DualBoostRadii.Inset,
                     color = DualBoostSurfaces.insetWell(),
+                    border = DualBoostSurfaces.subtleControlBorder(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
@@ -161,6 +163,6 @@ fun SecurityThreatDialog(
             }
         },
         containerColor = DualBoostSurfaces.dialog(),
-        shape = MaterialTheme.shapes.extraLarge
+        shape = DualBoostRadii.Card
     )
 }

@@ -1,5 +1,6 @@
 package com.dualboost.downloader.ui
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -297,6 +298,119 @@ class ThroughputHistoryBuffer(private val maxSamples: Int = 30) {
     fun reset() {
         ring.clear()
     }
+}
+
+/**
+ * Precision surface hierarchy separating canvas, elevated architectural cards,
+ * recessed wells, and top-lit hairline borders across both Light and Dark themes.
+ */
+data class StudioSurfaceColors(
+    val canvas: Color,
+    val card: Color,
+    val insetWell: Color,
+    val pill: Color,
+    val standbyTile: Color,
+    val sheet: Color,
+    val dialog: Color,
+    val borderTop: Color,
+    val borderBottom: Color,
+    val divider: Color
+)
+
+/**
+ * Resolves calibrated studio surfaces harmonized with the active Material 3 color scheme
+ * while preventing pitch-black OLED harshness in Dark Mode and washed-out gray cards in Light Mode.
+ */
+fun resolveStudioSurfaceColors(isDark: Boolean, scheme: ColorScheme): StudioSurfaceColors {
+    return if (isDark) {
+        val obsidianFloor = Color(0xFF0C1016)
+        val obsidianCard = Color(0xFF151A22)
+        val obsidianWell = Color(0xFF1C222D)
+        val obsidianPill = Color(0xFF252D3B)
+        val canvas = if (scheme.surfaceContainerLowest.luminance() < 0.002f) {
+            lerp(scheme.surfaceContainerLowest, obsidianFloor, 0.78f)
+        } else {
+            lerp(scheme.surfaceContainerLowest, obsidianFloor, 0.42f)
+        }
+        val card = lerp(scheme.surfaceContainer, obsidianCard, 0.55f)
+        val insetWell = lerp(scheme.surfaceContainerHigh, obsidianWell, 0.50f)
+        val pill = lerp(scheme.surfaceContainerHighest, obsidianPill, 0.42f)
+        StudioSurfaceColors(
+            canvas = canvas,
+            card = card,
+            insetWell = insetWell,
+            pill = pill,
+            standbyTile = lerp(canvas, card, 0.52f),
+            sheet = lerp(card, insetWell, 0.25f),
+            dialog = lerp(card, insetWell, 0.35f),
+            borderTop = Color.White.copy(alpha = 0.13f),
+            borderBottom = Color.White.copy(alpha = 0.04f),
+            divider = Color.White.copy(alpha = 0.075f)
+        )
+    } else {
+        val porcelainCanvas = Color(0xFFF1F4F9)
+        val porcelainWell = Color(0xFFF3F6FA)
+        val porcelainPill = Color(0xFFE5EAF2)
+        val canvas = lerp(scheme.surfaceContainerLow, porcelainCanvas, 0.55f)
+        val card = lerp(scheme.surfaceContainerLowest, Color.White, 0.75f)
+        val insetWell = lerp(scheme.surfaceContainerLow, porcelainWell, 0.55f)
+        val pill = lerp(scheme.surfaceContainerHigh, porcelainPill, 0.45f)
+        StudioSurfaceColors(
+            canvas = canvas,
+            card = card,
+            insetWell = insetWell,
+            pill = pill,
+            standbyTile = lerp(canvas, card, 0.62f),
+            sheet = card,
+            dialog = card,
+            borderTop = scheme.onSurface.copy(alpha = 0.085f),
+            borderBottom = scheme.onSurface.copy(alpha = 0.055f),
+            divider = scheme.onSurface.copy(alpha = 0.08f)
+        )
+    }
+}
+
+/**
+ * Optically balanced Wi-Fi and Cellular accent colors used across hero tiles,
+ * the convergence bridge, progress track, sparkline, and brand mark.
+ */
+data class ChannelAccentPair(
+    val wifiAccent: Color,
+    val cellularAccent: Color,
+    val shaftAccent: Color,
+    val overlapLens: Color
+)
+
+/**
+ * Harmonizes dynamic Monet tokens toward precision cerulean (Wi-Fi) and iris-violet (Cellular)
+ * so both channels always read with equal visual weight and WCAG AA contrast on any wallpaper,
+ * while preserving user-selected custom [com.dualboost.downloader.data.StreamPalette] themes verbatim.
+ */
+fun resolveChannelAccentPair(
+    isDark: Boolean,
+    isDynamicPalette: Boolean,
+    wifiToken: Color,
+    cellularToken: Color
+): ChannelAccentPair {
+    if (!isDynamicPalette) {
+        val shaft = lerp(wifiToken, if (isDark) Color.White else wifiToken, if (isDark) 0.20f else 0.0f)
+        val overlap = lerp(lerp(wifiToken, cellularToken, 0.5f), Color(0xFF1A185E), if (isDark) 0.40f else 0.50f)
+        return ChannelAccentPair(wifiToken, cellularToken, shaft, overlap)
+    }
+
+    val targetWifi = if (isDark) Color(0xFF4CC9FF) else Color(0xFF006FB8)
+    val targetCell = if (isDark) Color(0xFFA086FF) else Color(0xFF5D3FD3)
+    val targetShaft = if (isDark) Color(0xFF39DCF2) else Color(0xFF00A8D6)
+
+    val wifiAccent = lerp(wifiToken, targetWifi, 0.72f)
+    val cellularAccent = lerp(cellularToken, targetCell, 0.76f)
+    val shaftAccent = lerp(wifiAccent, targetShaft, 0.58f)
+    val overlap = lerp(
+        lerp(wifiAccent, cellularAccent, 0.5f),
+        Color(0xFF1B1966),
+        if (isDark) 0.42f else 0.52f
+    )
+    return ChannelAccentPair(wifiAccent, cellularAccent, shaftAccent, overlap)
 }
 
 /**
