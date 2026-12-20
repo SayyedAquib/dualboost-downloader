@@ -1637,60 +1637,97 @@ fun MainScreen(
                 else -> "Standby"
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                NetworkCard(
+            if (isTwoPane) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    NetworkCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        title = wifiTitle,
+                        subtitle = wifiSubtitle,
+                        iconRes = if (wifiAvailable) DualBoostIcons.Wifi else DualBoostIcons.WifiOff,
+                        isActive = wifiAvailable,
+                        activeColor = wifiStyle.iconBg,
+                        signalLevel = wifiSignalLevel,
+                        activeContainerColor = wifiStyle.containerColor,
+                        activeIconContentColor = wifiStyle.iconFg,
+                        activeContentColor = wifiStyle.contentColor,
+                        compact = true
+                    )
+                    NetworkCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        title = cellularTitle,
+                        subtitle = cellularSubtitle,
+                        iconRes = if (cellularAvailable) DualBoostIcons.SignalCellularAlt else DualBoostIcons.SignalCellularOff,
+                        isActive = cellularAvailable,
+                        activeColor = cellStyle.iconBg,
+                        signalLevel = cellularSignalLevel,
+                        badgeText = if (cellularAvailable) cellularGeneration.shortLabel.takeIf { it.length <= 2 } else null,
+                        activeContainerColor = cellStyle.containerColor,
+                        activeIconContentColor = cellStyle.iconFg,
+                        activeContentColor = cellStyle.contentColor,
+                        compact = true
+                    )
+                }
+            } else {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    title = wifiTitle,
-                    subtitle = wifiSubtitle,
-                    iconRes = if (wifiAvailable) DualBoostIcons.Wifi else DualBoostIcons.WifiOff,
-                    isActive = wifiAvailable,
-                    activeColor = wifiStyle.iconBg,
-                    signalLevel = wifiSignalLevel,
-                    activeContainerColor = wifiStyle.containerColor,
-                    activeIconContentColor = wifiStyle.iconFg,
-                    activeContentColor = wifiStyle.contentColor
-                )
-                NetworkCard(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    title = cellularTitle,
-                    subtitle = cellularSubtitle,
-                    iconRes = if (cellularAvailable) DualBoostIcons.SignalCellularAlt else DualBoostIcons.SignalCellularOff,
-                    isActive = cellularAvailable,
-                    activeColor = cellStyle.iconBg,
-                    signalLevel = cellularSignalLevel,
-                    badgeText = if (cellularAvailable) cellularGeneration.shortLabel.takeIf { it.length <= 2 } else null,
-                    activeContainerColor = cellStyle.containerColor,
-                    activeIconContentColor = cellStyle.iconFg,
-                    activeContentColor = cellStyle.contentColor
-                )
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    NetworkCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        title = wifiTitle,
+                        subtitle = wifiSubtitle,
+                        iconRes = if (wifiAvailable) DualBoostIcons.Wifi else DualBoostIcons.WifiOff,
+                        isActive = wifiAvailable,
+                        activeColor = wifiStyle.iconBg,
+                        signalLevel = wifiSignalLevel,
+                        activeContainerColor = wifiStyle.containerColor,
+                        activeIconContentColor = wifiStyle.iconFg,
+                        activeContentColor = wifiStyle.contentColor
+                    )
+                    NetworkCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        title = cellularTitle,
+                        subtitle = cellularSubtitle,
+                        iconRes = if (cellularAvailable) DualBoostIcons.SignalCellularAlt else DualBoostIcons.SignalCellularOff,
+                        isActive = cellularAvailable,
+                        activeColor = cellStyle.iconBg,
+                        signalLevel = cellularSignalLevel,
+                        badgeText = if (cellularAvailable) cellularGeneration.shortLabel.takeIf { it.length <= 2 } else null,
+                        activeContainerColor = cellStyle.containerColor,
+                        activeIconContentColor = cellStyle.iconFg,
+                        activeContentColor = cellStyle.contentColor
+                    )
+                }
             }
 
                 }
             }
 
             val composerPane: @Composable () -> Unit = {
+            val composerPad = if (isTwoPane) 16.dp else 20.dp
+            val composerGap = if (isTwoPane) 10.dp else 14.dp
             // Download Composer Card
             Surface(
                 shape = MaterialTheme.shapes.extraLarge,
                 color = cardColor,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = composerPad)) {
                     Text(
                         text = "New Download",
                         style = MaterialTheme.typography.titleMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(composerGap))
 
                     // SEC-AUDIT-02: Smart Context Pill Banner (Privacy-Conscious Clipboard Suggestion)
                     AnimatedVisibility(
@@ -1987,7 +2024,7 @@ fun MainScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(if (isTwoPane) 12.dp else 18.dp))
 
                     // Action Button
                     val primaryAction = PrimaryActionUiState.resolve(downloadState, urlInput)
@@ -2030,23 +2067,23 @@ fun MainScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                        .padding(horizontal = 24.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.82f)
                             .verticalScroll(rememberScrollState()),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         bannersAndTilesPane()
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         statusPane()
                     }
                     Column(
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1.18f)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -2272,7 +2309,8 @@ fun NetworkCard(
     badgeText: String? = null,
     activeContainerColor: Color? = null,
     activeIconContentColor: Color = Color.White,
-    activeContentColor: Color = MaterialTheme.colorScheme.onSurface
+    activeContentColor: Color = MaterialTheme.colorScheme.onSurface,
+    compact: Boolean = false
 ) {
     val isDark = isSystemInDarkTheme()
     val baseCard = DualBoostSurfaces.card()
@@ -2294,7 +2332,60 @@ fun NetworkCard(
         shape = MaterialTheme.shapes.extraLarge,
         color = tileContainerColor
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
+        if (compact) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = iconContainerColor,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (!badgeText.isNullOrBlank()) {
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                                color = activeIconContentColor,
+                                maxLines = 1
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(iconRes),
+                                contentDescription = null,
+                                tint = if (isActive) activeIconContentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        color = foregroundColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = foregroundColor.copy(alpha = if (isActive) 0.80f else 0.65f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                SignalBarsIndicator(
+                    level = signalLevel,
+                    isActive = isActive,
+                    activeColor = foregroundColor,
+                    inactiveColor = foregroundColor.copy(alpha = 0.22f)
+                )
+            }
+        } else {
+            Column(modifier = Modifier.padding(18.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2346,6 +2437,7 @@ fun NetworkCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            }
         }
     }
 }
