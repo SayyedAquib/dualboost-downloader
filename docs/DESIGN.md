@@ -176,7 +176,8 @@ To ensure physical network transparency across any wallpaper palette:
 - Do NOT use unbranded generic gray progress bars when both networks are active.
 - Do NOT bury interface status inside nested menus; Wi-Fi and 5G indicators must remain permanently visible at the top of the main screen.
 - Do NOT hide download error messages behind generic toasts; render explicit failure cards with actionable recovery steps.
+- Do NOT use developer or networking jargon in any user-facing text, tooltip, notification, or error message (no HTTP codes, threads, chunks, protocols, MIME types, parsing, endpoints, or raw exception names). Always use short, friendly, plain-English, action-oriented copy (`ADR-067`).
 - Do NOT pair container tokens with accent tints (e.g. `primary` inside `primaryContainer`, or `error` inside `errorContainer`); strictly use designated on-tokens (`onPrimaryContainer`, `onErrorContainer`) to prevent contrast inversions across dynamic color palettes.
-- Do NOT use un-branched static hex colors across dark and light themes; always use theme tokens or branch on `isSystemInDarkTheme()`.
+- Do NOT use un-branched static hex colors across dark and light themes; always use theme tokens or branch on `LocalIsDarkTheme.current` (provided by `DualBoostTheme`).
 
 

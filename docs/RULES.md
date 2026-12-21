@@ -141,6 +141,12 @@ For all new features, bug fixes, and architectural modifications, strictly follo
 - ALWAYS accompany explanations with intuitive real-world analogies and practical examples directly from the DualBoost Downloader app.
 - ALWAYS proactively notify the user immediately whenever any external component (such as Cloudflare Worker scripts, cloud functions, or server deployment code) is modified. Explicitly clarify: (1) whether redeployment is optional or required right away, (2) what changed, and (3) provide simple copy-paste steps so the user doesn't have to guess.
 
+## User-Facing Copywriting Rules (`ADR-067`)
+- **Zero Technical Jargon**: All user-facing UI text, labels, tooltips, notifications, accessibility descriptions, and error messages MUST be written in simple, plain, everyday language tailored for non-technical users. Never expose developer or networking terms (e.g., HTTP status codes, threads, chunks, protocols, byte ranges, MIME types, parsing, endpoints, `DOUBLE_EXTENSION`, `og:video`, `OS sandboxing`, raw Java/OkHttp exception names).
+- **Concise, Calm, Premium Tone**: Keep buttons, status updates, badges, and prompts short, polished, friendly, and action-oriented (sentence case, no shouty exclamation marks).
+- **Actionable Errors**: Every failure or warning message must explain what happened simply and tell the user exactly what to do next (e.g., `"Couldn't reach the website. Check your internet connection and tap Retry."` instead of `"SocketTimeoutException"`).
+- **Preserve Code Integrity**: Copy updates must change display strings only—keep variable names, function names, debug logs, and underlying logic untouched.
+
 ## Material 3 Contrast & Color Token Pairing Rules
 To prevent inverted contrast regressions (e.g. black-on-dark in light mode, white-on-white in dark mode, or washed-out dynamic colors):
 - **Strict Token Pairing Requirement**: Every container token MUST strictly pair with its designated `on-` content token:
